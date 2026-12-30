@@ -121,7 +121,8 @@ fn menu(h: HWND, paths: &[String], dir: &str) -> Result<After> {
                 if (FIRST..0x7FFF).contains(&id) && ["pintohome", "unpinfromhome", "pintohomefile", "unpinfromhomefile"].contains(&verb_of(id).as_str()) { _ = DeleteMenu(menu, i as u32, MF_BYPOSITION) }
             }
             if std::path::Path::new(one).exists() {
-                InsertMenuW(menu, 1, MF_BYPOSITION | MF_STRING, 1, if is_pinned(one) { w!("Unpin from Quick access") } else { w!("Pin to Quick access") })?;
+                let (t, icon) = if is_pinned(one) { ("Unpin from Quick access", '\u{E77A}') } else { ("Pin to Quick access", '\u{E718}') };
+                crate::menus::add(menu, 1, 1, t, icon);
             }
         }
         MENU.set(Some(m.clone()));

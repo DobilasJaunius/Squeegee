@@ -23,7 +23,7 @@ use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{HSTRING, PCWSTR, w};
+use windows::core::{PCWSTR, w};
 
 const CLASS: PCWSTR = if option_env!("SQUEEGEE_TRY").is_some() { w!("SqueegeeTasksTry") } else { w!("SqueegeeTasks") };
 /// The Task Manager of Windows in the list of apps. The dock then shows its name and icon, and a pinned one leads here.
@@ -753,13 +753,13 @@ fn menu(h: HWND) {
     let Some((path, many, open)) = UI.with_borrow(|u| { let u = u.as_ref()?; let (g, p) = u.picked()?; Some((g.path.clone(), g.procs.len() > 1 && p.len() == g.procs.len(), u.open.contains(&g.key))) }) else { return };
     unsafe {
         let Ok(m) = CreatePopupMenu() else { return };
-        let add = |id: usize, t: &str| _ = AppendMenuW(m, MF_STRING, id, &HSTRING::from(t));
-        add(1, "End task");
-        if many { add(4, if open { "Hide its processes" } else { "Show its processes" }) }
+        let add = |id: usize, t: &str, icon| crate::menus::add(m, crate::menus::LAST, id, t, icon);
+        add(1, "End task", '\u{EA39}');
+        if many { if open { add(4, "Hide its processes", '\u{E70E}') } else { add(4, "Show its processes", '\u{E70D}') } }
         if !path.is_empty() {
             _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
-            add(2, "Open file location");
-            add(3, "Copy path");
+            add(2, "Open file location", '\u{E838}');
+            add(3, "Copy path", '\u{E8C8}');
         }
         let mut p = POINT::default();
         _ = GetCursorPos(&mut p);
@@ -785,7 +785,7 @@ fn plot_menu(h: HWND) {
             _ = AppendMenuW(m, if split { MF_CHECKED } else { MF_STRING }, 2, w!("Every core"));
             _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
         }
-        _ = AppendMenuW(m, MF_STRING, 3, w!("Copy details"));
+        crate::menus::add(m, crate::menus::LAST, 3, "Copy details", '\u{E8C8}');
         let mut p = POINT::default();
         _ = GetCursorPos(&mut p);
         let pick = TrackPopupMenu(m, TPM_RETURNCMD, p.x, p.y, None, h, None);

@@ -56,7 +56,7 @@ use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{HSTRING, PCWSTR, w};
+use windows::core::{PCWSTR, w};
 
 // Layout, in DIPs (96 per inch); multiplied by the screen scale.
 const PILL: f32 = 56.0; // height of both pills
@@ -1227,7 +1227,7 @@ fn menu(i: usize) {
     const OPEN: usize = 100; // and the windows from here on
     unsafe {
         let Ok(m) = CreatePopupMenu() else { return };
-        let add = |id: usize, t: &str| _ = AppendMenuW(m, MF_STRING, id, &HSTRING::from(t.replace('&', "&&")));
+        let add = |id: usize, t: &str, icon| menus::add(m, menus::LAST, id, t, icon);
         let line = || _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
         if i > 0 {
             if windows.len() > 1 {
@@ -1235,38 +1235,40 @@ fn menu(i: usize) {
                     let mut t = [0u16; 200];
                     let len = GetWindowTextW(*h, &mut t) as usize;
                     let t: Vec<char> = String::from_utf16_lossy(&t[..len]).chars().collect();
-                    add(OPEN + n, &if t.len() > 44 { t[..42].iter().collect::<String>() + "\u{2026}" } else { t.iter().collect() });
+                    add(OPEN + n, &if t.len() > 44 { t[..42].iter().collect::<String>() + "\u{2026}" } else { t.iter().collect() }, '\u{E737}');
                 }
                 line();
             }
-            add(1, "Open new");
+            add(1, "Open new", '\u{E8A7}');
             if own {
-                add(5, "Run as administrator");
+                add(5, "Run as administrator", '\u{EA18}');
             }
             if !exe.is_empty() && !exe.ends_with("\\applicationframehost.exe") {
-                add(6, "Open file location");
+                add(6, "Open file location", '\u{E838}');
             }
             line();
-            add(7, if pinned { "Unpin from dock" } else { "Pin to dock" });
-            if pinned && place > 1 { add(8, "Move left") }
-            if pinned && place < count { add(9, "Move right") }
+            if pinned { add(7, "Unpin from dock", '\u{E77A}') } else { add(7, "Pin to dock", '\u{E718}') };
+            if pinned && place > 1 { add(8, "Move left", '\u{E72B}') }
+            if pinned && place < count { add(9, "Move right", '\u{E72A}') }
             line();
             if !windows.is_empty() {
-                add(2, &if windows.len() == 1 { "Close window".into() } else { format!("Close {} windows", windows.len()) });
-                if own { add(10, "End task") }
+                add(2, &if windows.len() == 1 { "Close window".into() } else { format!("Close {} windows", windows.len()) }, '\u{E8BB}');
+                if own { add(10, "End task", '\u{EA39}') }
                 line();
             }
         } else {
-            add(12, "Terminal");
-            add(13, "Show desktop");
-            add(14, "Settings");
+            add(12, "Terminal", '\u{E756}');
+            add(13, "Show desktop", '\u{E7F4}');
+            add(14, "Settings", '\u{E713}');
             line();
         }
         let c = config::Config::load();
-        if c.autohide == 1 { add(15, if c.handle == 1 { "Hide handle" } else { "Show handle" }) }
-        add(11, "Task Manager");
-        add(4, "Squeegee settings");
-        add(3, "Quit Squeegee");
+        if c.autohide == 1 {
+            if c.handle == 1 { add(15, "Hide handle", '\u{ED1A}') } else { add(15, "Show handle", '\u{E890}') }
+        }
+        add(11, "Task Manager", '\u{E9D9}');
+        add(4, "Squeegee settings", '\u{E771}');
+        add(3, "Quit Squeegee", '\u{E7E8}');
         let mut p = POINT::default();
         _ = GetCursorPos(&mut p);
         _ = SetForegroundWindow(dock); // or the menu will not close when clicking elsewhere

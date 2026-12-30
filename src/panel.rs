@@ -1215,9 +1215,10 @@ fn app_menu(target: &str) {
     unsafe {
         let Ok(m) = CreatePopupMenu() else { return };
         let pinned = apps::pinned().iter().any(|p| p.target == target);
-        _ = AppendMenuW(m, MF_STRING, 1, if pinned { w!("Unpin") } else { w!("Pin to top") });
-        _ = AppendMenuW(m, MF_STRING, 3, if win::in_dock(target) { w!("Unpin from dock") } else { w!("Pin to dock") });
-        _ = AppendMenuW(m, MF_STRING, 2, w!("Run as administrator"));
+        let add = |id: usize, t: &str, icon| crate::menus::add(m, crate::menus::LAST, id, t, icon);
+        if pinned { add(1, "Unpin", '\u{E77A}') } else { add(1, "Pin to top", '\u{E718}') }
+        if win::in_dock(target) { add(3, "Unpin from dock", '\u{E77A}') } else { add(3, "Pin to dock", '\u{E718}') }
+        add(2, "Run as administrator", '\u{EA18}');
         let mut p = POINT::default();
         _ = GetCursorPos(&mut p);
         let pick = TrackPopupMenu(m, TPM_RETURNCMD, p.x, p.y, None, window(), None);

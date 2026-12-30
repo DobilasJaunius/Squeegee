@@ -21,7 +21,7 @@ use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWi
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{HSTRING, PCWSTR, w};
+use windows::core::{PCWSTR, w};
 
 /// The window without a picture that hears about changes.
 pub const HOST: PCWSTR = w!("SqueegeeWidgets");
@@ -659,13 +659,13 @@ fn menu(h: HWND) {
     let Some((kind, c)) = with(|d| Some((d.all.iter().find(|w| w.hwnd == h)?.kind, d.config.clone()))).flatten() else { return };
     unsafe {
         let Ok(m) = CreatePopupMenu() else { return };
-        let add = |id: usize, t: &str| _ = AppendMenuW(m, MF_STRING, id, &HSTRING::from(t));
-        if kind == Kind::Clock { add(4, "Next clock face") }
-        if matches!(kind, Kind::Load | Kind::Hogs) { add(3, "Task Manager") }
-        add(1, "Hide this one");
+        let add = |id: usize, t: &str, icon| crate::menus::add(m, crate::menus::LAST, id, t, icon);
+        if kind == Kind::Clock { add(4, "Next clock face", '\u{E823}') }
+        if matches!(kind, Kind::Load | Kind::Hogs) { add(3, "Task Manager", '\u{E9D9}') }
+        add(1, "Hide this one", '\u{ED1A}');
         _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
-        if c.widget_layout == OWN { add(5, "Arrange down the right side") }
-        add(2, "Widget settings");
+        if c.widget_layout == OWN { add(5, "Arrange down the right side", '\u{E90D}') }
+        add(2, "Widget settings", '\u{E713}');
         let mut p = POINT::default();
         _ = GetCursorPos(&mut p);
         _ = SetForegroundWindow(h); // or the menu will not close when clicking elsewhere

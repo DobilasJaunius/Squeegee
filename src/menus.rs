@@ -35,6 +35,7 @@ struct Item {
     kind: u32,
     state: u32,
     more: bool,
+    sign: Option<char>, // the icon, in a menu of ours
 }
 
 struct Menu {
@@ -87,6 +88,22 @@ pub fn restore() {
     }
 }
 
+/// Marks the entries of our own menus. The icon stands behind it, where other programs keep numbers of their own.
+const OURS: usize = 0x5371_7565 << 32;
+pub const LAST: u32 = u32::MAX;
+
+/// Puts an entry with an icon into a menu of ours, which any of our windows may open.
+pub fn add(menu: HMENU, at: u32, id: usize, text: &str, icon: char) {
+    let mut text: Vec<u16> = text.replace('&', "&&").encode_utf16().chain([0]).collect();
+    let m = MENUITEMINFOW { cbSize: size_of::<MENUITEMINFOW>() as u32, fMask: MIIM_ID | MIIM_STRING | MIIM_DATA, wID: id as u32,
+        dwItemData: OURS | icon as usize, dwTypeData: PWSTR(text.as_mut_ptr()), ..Default::default() };
+    unsafe { _ = InsertMenuItemW(menu, at, true, &m) };
+}
+
+fn sign(data: usize) -> Option<char> {
+    (data >> 32 == OURS >> 32).then(|| char::from_u32(data as u32)).flatten()
+}
+
 /// "&Undo\tCtrl+Z" is "Undo" and "Ctrl+Z".
 fn label(raw: &str) -> (String, String) {
     let (text, keys) = raw.split_once('\t').unwrap_or((raw, ""));
@@ -101,7 +118,7 @@ fn read(menu: HMENU, rect: &RECT, h: HWND) -> Option<Vec<Item>> {
         }
         (0..n as u32).map(|i| {
             let mut buf = [0u16; 260];
-            let mut m = MENUITEMINFOW { cbSize: size_of::<MENUITEMINFOW>() as u32, fMask: MIIM_FTYPE | MIIM_STATE | MIIM_SUBMENU | MIIM_STRING,
+            let mut m = MENUITEMINFOW { cbSize: size_of::<MENUITEMINFOW>() as u32, fMask: MIIM_FTYPE | MIIM_STATE | MIIM_SUBMENU | MIIM_STRING | MIIM_DATA,
                 dwTypeData: PWSTR(buf.as_mut_ptr()), cch: 259, ..Default::default() };
             GetMenuItemInfoW(menu, i, true, &mut m).ok()?;
             let mut r = RECT::default();
@@ -109,7 +126,7 @@ fn read(menu: HMENU, rect: &RECT, h: HWND) -> Option<Vec<Item>> {
                 return None; // measured differently than we do
             }
             let (text, keys) = label(&String::from_utf16_lossy(&buf[..(m.cch as usize).min(259)]));
-            Some(Item { r: (r.left - rect.left, r.top - rect.top, r.right - r.left, r.bottom - r.top), text, keys, kind: m.fType.0, state: m.fState.0, more: !m.hSubMenu.is_invalid() })
+            Some(Item { r: (r.left - rect.left, r.top - rect.top, r.right - r.left, r.bottom - r.top), text, keys, kind: m.fType.0, state: m.fState.0, more: !m.hSubMenu.is_invalid(), sign: sign(m.dwItemData) })
         }).collect()
     }
 }
@@ -210,7 +227,7 @@ impl Menu {
         self.icons.resize(self.items.len(), Image::default());
         for (it, icon) in self.items.iter().zip(&mut self.icons) {
             let (x, y, w, h) = it.r;
-            if it.kind & MFT_SEPARATOR.0 != 0 || y < 0 || y + h > shot.h || h <= 2 * edge || w <= column + edge {
+            if it.sign.is_some() || it.kind & MFT_SEPARATOR.0 != 0 || y < 0 || y + h > shot.h || h <= 2 * edge || w <= column + edge {
                 continue;
             }
             let bg = shot.px[((y + h / 2) * shot.w + x + column - edge) as usize]; // always free, between icon and text
@@ -272,6 +289,8 @@ impl Menu {
             if it.state & MFS_CHECKED.0 != 0 {
                 let mark = if it.kind & MFT_RADIOCHECK.0 != 0 { "\u{E915}" } else { "\u{E73E}" };
                 put(mark, GLYPHS, 12.0, 400, colour, Some(pad + x + if self.plain { 0 } else { (10.0 * s) as i32 }));
+            } else if let Some(i) = it.sign {
+                put(&i.to_string(), GLYPHS, 14.0, 400, colour, Some(pad + x + (10.0 * s) as i32));
             }
             if it.more {
                 put("\u{E76C}", GLYPHS, 9.0, 400, mix(0.8), None);
@@ -477,6 +496,43 @@ pub fn start() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn our_entries_carry_their_icon() {
+        unsafe {
+            let m = CreatePopupMenu().unwrap();
+            add(m, LAST, 7, "Cut & paste", '\u{E718}');
+            let mut i = MENUITEMINFOW { cbSize: size_of::<MENUITEMINFOW>() as u32, fMask: MIIM_ID | MIIM_DATA, ..Default::default() };
+            GetMenuItemInfoW(m, 0, true, &mut i).unwrap();
+            _ = DestroyMenu(m);
+            assert_eq!((i.wID, sign(i.dwItemData)), (7, Some('\u{E718}')));
+        }
+        assert_eq!((sign(0), sign(0xE718), sign(0x7FF6_1234_E718)), (None, None, None)); // what other programs keep there
+    }
+
+    /// A picture of our icons beside their entries: SHOTS=folder.
+    #[test]
+    #[ignore]
+    fn our_menu() {
+        let all = [('\u{E8A7}', "Open new"), ('\u{E737}', "A window"), ('\u{EA18}', "Run as administrator"), ('\u{E838}', "Open file location"), ('\u{E718}', "Pin to dock"),
+            ('\u{E77A}', "Unpin from dock"), ('\u{E72B}', "Move left"), ('\u{E72A}', "Move right"), ('\u{E8BB}', "Close window"), ('\u{EA39}', "End task"), ('\u{ED1A}', "Hide handle"),
+            ('\u{E890}', "Show handle"), ('\u{E9D9}', "Task Manager"), ('\u{E771}', "Squeegee settings"), ('\u{E7E8}', "Quit Squeegee"), ('\u{E756}', "Terminal"), ('\u{E7F4}', "Show desktop"),
+            ('\u{E713}', "Settings"), ('\u{E823}', "Next clock face"), ('\u{E90D}', "Arrange down the right side"), ('\u{E70D}', "Show its processes"), ('\u{E8C8}', "Copy path")];
+        let (s, tall) = (1.5, 35);
+        let (w, h) = (330, tall * all.len() as i32);
+        let items: Vec<Item> = all.iter().enumerate().map(|(i, a)| Item { r: (0, i as i32 * tall, w, tall), text: a.1.into(), sign: Some(a.0), ..Default::default() }).collect();
+        let mut glass = Image::new(w + 48, h + 48);
+        glass.px.fill(0xFF26282B);
+        let mut m = Menu { real: HWND::default(), ours: HWND::default(), menu: HMENU::default(), rect: RECT { left: 0, top: 0, right: w, bottom: h }, since: Instant::now(), frames: 0, waited: 0,
+            icons: vec![Image::default(); items.len()], lit: vec![], items, glass, carved: Image::default(), content: Image::default(), shade: 0.0, alpha: 0.0, closing: true, plain: false, s,
+            out: win::Surface::new(1, 1) };
+        m.lay_out();
+        let mut img = Image::new(m.carved.w, m.carved.h);
+        img.compose(&m.carved, &m.content, (0, 0), 1.0, 0.0, 0.0);
+        let mut b: Vec<u8> = [img.w as u32, img.h as u32].iter().flat_map(|v| v.to_le_bytes()).collect();
+        b.extend(img.px.iter().flat_map(|p| (p | 0xFF000000).to_le_bytes()));
+        std::fs::write(format!("{}/page-ourmenu.raw", std::env::var("SHOTS").unwrap()), b).unwrap();
+    }
 
     #[test]
     fn entries_are_read_and_icons_cut_out() {
