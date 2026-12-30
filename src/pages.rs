@@ -6,6 +6,7 @@ use crate::field::Field;
 use crate::lines::Line;
 use crate::more::{Do, More};
 use crate::system::{self as sys, reg};
+use crate::update::{self, Found};
 use crate::{CONFIG_CHANGED, dates, quick, sound, win};
 use std::time::Instant;
 
@@ -145,7 +146,7 @@ pub const ALL: [Category; 14] = [
         page("windowsinsider", "Windows Insider Program", '\u{F1AD}', "beta preview"),
     ] },
     Category { name: "Squeegee", about: "Dock, glass, colors, sounds", glyph: '\u{E80A}', pages: &[
-        page("squeegee", "Glass", '\u{E80A}', "blur bending tint dock quality"),
+        page("squeegee", "Glass", '\u{E80A}', "blur bending tint dock quality update version changelog"),
         page("squeegee-colors", "Colors", '\u{E790}', "text icons sliders purple"),
         page("squeegee-panels", "Panels and pop-ups", '\u{E8FD}', "blur shade shadow volume sound brightness popup"),
         page("squeegee-widgets", "Widgets", '\u{ECAA}', "desktop clock calendar music memory processor template"),
@@ -270,6 +271,7 @@ pub enum Key {
     Browse, Picture(String), Fit, Theme(&'static str), Look,
     App(usize), Remove(usize), Startup(usize),
     GameMode, Animations,
+    Check, News, // of versions
     Row(usize), ResetRows, WithWindows, Template(usize),
     Filter,
     Line(&'static Line), Do(Do),
@@ -284,6 +286,7 @@ pub enum Item {
     Slider(String, i32, (i32, i32), Act), // from, to
     Choice(String, Vec<String>, usize, Act),
     Button(String, Act),
+    Dull(String), // a button that has nothing to do now
     Link(String, Act),
     Fact(String, String),
     Bar(String, String, f32, Act),
@@ -351,6 +354,7 @@ impl Data {
         self.input.clear();
         bluetooth::watch(id == "bluetooth");
         quick::watch(id.starts_with("network") || id == "bluetooth", false);
+        if id == "squeegee" { update::check(false) }
         self.load(id);
     }
 
@@ -723,6 +727,8 @@ impl Data {
                 *(r.field)(&mut c) = v.clamp(r.min, r.max);
                 store(&c);
             }
+            Key::Check => update::check(true),
+            Key::News => {} // the window shows them
             Key::ResetRows => store(&Config::default()),
             Key::Template(i) => {
                 let mut c = Config::load();
@@ -804,6 +810,15 @@ fn rows(id: &str) -> Vec<Item> {
         let now = *(r.field)(&mut c);
         if r.names.is_empty() { Slider(r.label.into(), now, (r.min, r.max), act) } else { Choice(r.label.into(), order(r).iter().map(|n| r.names[*n as usize].to_string()).collect(), order(r).iter().position(|n| *n == now).unwrap_or(0), act) }
     }).collect();
+    if id == "squeegee" {
+        let now = update::VERSION;
+        v.insert(0, match update::found() {
+            Found::Asking => Dull(format!("{now}, looking for a new version")),
+            Found::Current => Dull(format!("{now}, up to date")),
+            Found::New(n) => button(&format!("Update to {}", n.version), Key::News),
+            Found::Failed => button(&format!("{now}, could not reach GitHub. Try again"), Key::Check),
+        });
+    }
     if id == "squeegee-handle" {
         v.insert(0, text(if c.autohide == 1 { "The small oval at the bottom of the screen. Hover it, and the dock comes up." } else { "Not in use now: the dock is always there. Behavior > Dock and status changes that." }));
     }
@@ -817,7 +832,6 @@ fn rows(id: &str) -> Vec<Item> {
     }
     if id == "squeegee-behavior" {
         v.insert(0, Toggle("Start with Windows".into(), crate::setup::starts(), Act::Set(Key::WithWindows)));
-        v.push(Fact("Version".into(), env!("CARGO_PKG_VERSION").into()));
         v.extend([head("Start over"), text("Puts every setting of Squeegee back, on all six pages."), button("Reset", Key::ResetRows)]);
     }
     v

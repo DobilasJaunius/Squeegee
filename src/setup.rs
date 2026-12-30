@@ -28,7 +28,7 @@ const LISTED: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Squee
 const NAME: &str = "Squeegee";
 const SIZE: (f32, f32) = (460.0, 452.0);
 
-fn me() -> PathBuf {
+pub fn me() -> PathBuf {
     std::env::current_exe().unwrap_or_default()
 }
 
@@ -87,7 +87,7 @@ fn link() -> Option<PathBuf> {
 }
 
 /// Ends the bar, wherever it runs from, and waits until its watcher has brought the Windows taskbar back.
-fn quit() {
+pub fn quit() {
     unsafe {
         let from = Instant::now();
         while let Ok(h) = OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, w!("Local\\Squeegee")) {
@@ -99,6 +99,11 @@ fn quit() {
                 _ = PostMessageW(Some(dock), WM_CLOSE, WPARAM(0), LPARAM(0));
             }
             std::thread::sleep(Duration::from_millis(100));
+        }
+        // the widgets and the docks on other screens leave when they see no dock; a new one before that would keep them
+        crate::win::tell_bars(WM_TIMER, 1);
+        while [crate::SIDE_DOCK, crate::widgets::HOST].into_iter().any(|c| FindWindowW(c, None).is_ok()) && from.elapsed() < Duration::from_secs(8) {
+            std::thread::sleep(Duration::from_millis(50));
         }
     }
 }
@@ -155,6 +160,15 @@ fn install(with_windows: bool) -> std::result::Result<(), String> {
     }
     start_from(&exe, with_windows);
     Command::new(&exe).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// A newer version lies at `exe` now. An installed one is known to Windows by its number.
+pub fn replaced(exe: &Path, version: &str) {
+    if at_home() {
+        let key = format!(r"HKCU\{LISTED}");
+        reg::set_words(&key, "DisplayVersion", version);
+        reg::set_number(&key, "EstimatedSize", std::fs::metadata(exe).map_or(0, |m| m.len() / 1024) as u32);
+    }
 }
 
 /// Takes everything away that `install` has made, after asking. The last step is left to cmd, for a program cannot delete itself.

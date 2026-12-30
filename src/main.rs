@@ -33,6 +33,7 @@ mod setup;
 mod shell;
 mod takeover;
 mod undo;
+mod update;
 mod sound;
 mod system;
 mod tasks;
@@ -1471,11 +1472,7 @@ fn main() {
     }));
     let arg = std::env::args().nth(1).unwrap_or_default();
     match arg.as_str() {
-        "--quit" => unsafe {
-            if let Ok(h) = FindWindowW(DOCK, None) {
-                _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
-            }
-        },
+        "--quit" => setup::quit(),
         "--restore" => restore(),
         "--uninstall" => setup::uninstall(),
         "--bar" => {
@@ -1513,6 +1510,7 @@ fn main() {
             if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
                 return;
             }
+            update::sweep();
             if let Ok(me) = std::env::current_exe() {
                 _ = std::process::Command::new(me).arg("--bar").status();
             }

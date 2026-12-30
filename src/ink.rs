@@ -166,7 +166,13 @@ impl<H: Copy + PartialEq> Ink<H> {
             let m = 9.0 - 3.0 * i as f32; // a soft shadow
             self.fill(rect(r.x - m, r.y - m + 3.0, r.w + 2.0 * m, r.h + 2.0 * m), radius + m, [0; 3], a);
         }
-        self.erase(rect(r.x + 3.0, r.y + 3.0, r.w - 6.0, r.h - 6.0));
+        // row by row, so that the round corners keep what is beside them
+        let (q, round) = (self.px(rect(r.x + 1.0, r.y + 1.0, r.w - 2.0, r.h - 2.0)), (radius - 1.0) * self.scale);
+        for y in q.y.round().max(0.0) as i32..((q.y + q.h).round() as i32).min(self.img.h) {
+            let up = (round - (y as f32 + 0.5 - q.y).min(q.y + q.h - y as f32 - 0.5)).clamp(0.0, round);
+            let cut = round - (round * round - up * up).max(0.0).sqrt();
+            self.img.weaken(((q.x + cut).ceil() as i32, (q.x + q.w - cut).floor() as i32), (y, y + 1), |_| 0);
+        }
         self.fill(r, radius, glass::opposite(k.ink), 150.0);
         let clip = std::mem::replace(&mut self.clip, (0.0, 1e5));
         self.tile(r, radius, 22.0);

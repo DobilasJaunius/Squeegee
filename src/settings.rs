@@ -7,6 +7,7 @@ use crate::glass::{Image, Rect};
 use crate::more::Do;
 use crate::pages::{self, ALL, Act, Data, Item, Key, Page};
 use crate::pane::Pane;
+use crate::update::{self, Found, Step};
 use crate::{panel, system, win};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -37,7 +38,7 @@ const ROW: f32 = 36.0; // of an open list
 const TOP: f32 = 112.0; // where the part that scrolls begins
 const EDGE: f32 = 10.0; // between the glass and the list of pages on it
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Hit { Back, Min, Max, Close, Home, Search, Clear, Found(usize), Tile(usize), Nav(&'static str), Item(usize), More(usize, usize), Picture(usize, usize), Side(usize), Pick(usize), Bar }
+enum Hit { Back, Min, Max, Close, Home, Search, Clear, Found(usize), Tile(usize), Nav(&'static str), Item(usize), More(usize, usize), Picture(usize, usize), Side(usize), Pick(usize), Bar, Cancel, Update }
 
 impl Hit {
     fn on_page(&self) -> bool {
@@ -47,6 +48,9 @@ impl Hit {
 
 /// An open list: whose, the row under the pointer, the first row shown, and where it was drawn.
 struct List { item: usize, at: usize, first: usize, shown: usize, since: Instant }
+
+/// The sheet that tells about a new version: the first line shown, and how many more there are below the last.
+struct Sheet { first: usize, below: usize, since: Instant }
 
 struct Ui {
     paper: Ink<Hit>,
@@ -62,6 +66,7 @@ struct Ui {
     drag: f32, // where in the scroll bar it was taken
     focus: Option<Hit>, // by Tab
     list: Option<List>,
+    sheet: Option<Sheet>,
     scroll: f32,
     goal: f32,
     tall: f32, // the whole page
@@ -104,7 +109,7 @@ fn picture(path: &str, size: u32) -> Option<Image> {
 impl Ui {
     fn new(hwnd: HWND, scale: f32) -> Self {
         Ui { paper: Ink::new(hwnd, scale), page: None, tab: 0, back: vec![], data: Data::default(), items: vec![], side: vec![], query: Field::default(), pick: 0, typing: false,
-            drag: 0.0, focus: None, list: None, scroll: 0.0, goal: 0.0, tall: 0.0, came: Instant::now(), flip: None }
+            drag: 0.0, focus: None, list: None, sheet: None, scroll: 0.0, goal: 0.0, tall: 0.0, came: Instant::now(), flip: None }
     }
 
     /// How far the page has come in, 0 to 1.
@@ -178,6 +183,9 @@ impl Ui {
         self.title();
         if self.list.is_some() {
             self.open_list();
+        }
+        if self.sheet.is_some() {
+            self.open_sheet();
         }
         if let Some(r) = self.focus.and_then(|f| self.hits.iter().find(|h| h.1 == f)).map(|h| h.0) {
             if self.focus != Some(Hit::Search) && (!self.focus.is_some_and(|f| f.on_page()) || r.y >= TOP) {
@@ -386,6 +394,12 @@ impl Ui {
             Item::Button(t, _) => {
                 let w = (self.paper.wide(t, 14.0, 500) + 36.0).max(120.0);
                 self.button(rect(LEFT, y + 6.0, w, 34.0), t, Hit::Item(i));
+                top + 52.0
+            }
+            Item::Dull(t) => {
+                let w = (self.paper.wide(t, 14.0, 500) + 36.0).max(120.0);
+                self.paper.tile(rect(LEFT, y + 6.0, w, 34.0), 17.0, 14.0);
+                self.paper.say(t, LEFT + 18.0, y + 22.5, 14.0, 500, k.grey, w);
                 top + 52.0
             }
             Item::Link(t, _) => {
@@ -606,6 +620,71 @@ impl Ui {
         if let Some(l) = &mut self.list { (l.first, l.shown) = (first, shown) }
     }
 
+    /// A new version: what has changed, and whether to take it.
+    fn open_sheet(&mut self) {
+        let (Some(sheet), Found::New(n)) = (&self.sheet, update::found()) else {
+            self.sheet = None;
+            return;
+        };
+        let (k, (w, h), first) = (self.tone, self.size, sheet.first);
+        let since = (sheet.since.elapsed().as_secs_f32() / 0.16).min(1.0);
+        let before = (since < 1.0).then(|| self.img.clone());
+        self.clip = (0.0, 1e5);
+        self.paper.fill(rect(0.0, 0.0, w, h), RADIUS, crate::glass::opposite(k.ink), 110.0);
+        let wide = 520f32.min(w - 48.0);
+        let mut lines = vec![];
+        for l in if n.notes.is_empty() { vec!["Nothing was written about this version.".to_string()] } else { n.notes.clone() } {
+            let bold = l.starts_with("Version ") && !l.contains(". ");
+            lines.extend(self.paper.lines(&l, 14.0, wide - 68.0).into_iter().map(|l| (l, bold)));
+        }
+        const LINE: f32 = 21.0;
+        let shown = lines.len().min(((h - 2.0 * TITLE - 178.0) / LINE).max(1.0) as usize).min(16);
+        let first = first.min(lines.len() - shown);
+        let high = 178.0 + shown as f32 * LINE;
+        let r = rect((w - wide) / 2.0, (h - high) / 2.0, wide, high);
+        self.paper.sheet(r, 24.0);
+        let x = r.x + 28.0;
+        self.paper.say(&format!("Squeegee {}", n.version), x, r.y + 38.0, 22.0, 600, k.text, wide - 56.0);
+        self.paper.say(&format!("You have {}. The dock goes away for a moment.", update::VERSION), x, r.y + 65.0, 13.0, 400, k.grey, wide - 56.0);
+        for (i, (l, bold)) in lines.iter().skip(first).take(shown).enumerate() {
+            self.paper.say(l, x, r.y + 98.0 + i as f32 * LINE, 14.0, if *bold { 600 } else { 400 }, k.text, wide - 56.0);
+        }
+        if lines.len() > shown {
+            let (all, room) = (lines.len() as f32, shown as f32 * LINE);
+            let long = (room * shown as f32 / all).max(24.0);
+            let part = first as f32 / (lines.len() - shown) as f32;
+            self.paper.fill(rect(r.x + wide - 14.0, r.y + 88.0 + (room - long) * part, 4.0, long), 2.0, k.ink, 90.0);
+        }
+        let (step, low) = (update::step(), r.y + high - 56.0);
+        let (say, busy) = match &step {
+            Step::Idle => (String::new(), false),
+            Step::Loading(p) => (format!("Downloading, {p} %"), true),
+            Step::Placing | Step::Done => ("Starting the new version".into(), true),
+            Step::Failed(e) => (format!("That did not work: {e}"), false),
+        };
+        if let Step::Loading(p) = step {
+            self.paper.tile(rect(x, low + 27.0, wide - 200.0, 8.0), 4.0, 34.0);
+            self.paper.fill(rect(x + 1.0, low + 28.0, (wide - 202.0) * p as f32 / 100.0, 6.0), 3.0, k.accent, 225.0);
+        }
+        for (j, l) in self.paper.lines(&say, 12.5, wide - 300.0).iter().take(3).enumerate() {
+            self.paper.say(l, x, low + if busy { 11.0 } else { 3.0 } + j as f32 * 16.0, 12.5, 400, k.text, wide - 270.0);
+        }
+        let b = |i: f32| rect(r.x + wide - 28.0 - 112.0 - i * 120.0, low, 112.0, 36.0);
+        if !matches!(step, Step::Placing | Step::Done) { self.button(b(if busy { 0.0 } else { 1.0 }), "Cancel", Hit::Cancel) }
+        if !busy {
+            let (r, h) = (b(0.0), Hit::Update);
+            let (_, down) = self.hit(r, h);
+            self.paper.tile(r, 18.0, 34.0);
+            self.paper.fill(r, 18.0, k.accent, if down { 200.0 } else { 225.0 + 30.0 * self.lit(h) });
+            let w = self.paper.wide("Update", 14.0, 600);
+            self.paper.say("Update", r.x + (r.w - w) / 2.0, r.y + 17.5, 14.0, 600, k.on, r.w);
+        }
+        if let Some(b) = before {
+            self.img.mix(&b, since);
+        }
+        if let Some(s) = &mut self.sheet { (s.first, s.below) = (first, lines.len() - shown - first) }
+    }
+
     // ---- what the user does
 
     /// Reads the page anew. Says whether that changed anything.
@@ -619,6 +698,7 @@ impl Ui {
 
     fn show(&mut self, page: Option<&'static Page>, tab: usize) {
         (self.page, self.tab) = (page, tab);
+        self.sheet = None;
         (self.scroll, self.goal, self.list, self.focus, self.typing, self.over, self.flip) = (0.0, 0.0, None, None, false, None, None);
         self.glow.retain(|g| !g.0.on_page()); // the same numbers stand for other things now
         self.query.clear();
@@ -631,13 +711,17 @@ impl Ui {
 
     fn go(&mut self, id: &str) {
         let to = pages::find(id).map(|(tab, p)| (Some(p), tab)).unwrap_or((None, 0));
-        if to.0 != self.page {
+        if to.0 != self.page && (self.sheet.is_none() || update::cancel()) {
             self.back.push((self.page, self.tab));
             self.show(to.0, to.1);
         }
     }
 
     fn go_back(&mut self) {
+        if self.sheet.is_some() {
+            self.click(Hit::Cancel);
+            return;
+        }
         let (page, tab) = self.back.pop().unwrap_or((None, 0));
         self.show(page, tab);
     }
@@ -648,6 +732,7 @@ impl Ui {
             Act::Go(id) => self.go(id),
             Act::Open(t) => system::start(&t),
             Act::Set(Key::Browse) => return Some(Key::Browse),
+            Act::Set(Key::News) => (self.sheet, self.focus) = (Some(Sheet { first: 0, below: 0, since: Instant::now() }), None),
             Act::Set(k) => {
                 self.data.apply(&k, v);
                 if matches!(k, Key::Row(_) | Key::ResetRows | Key::Template(_)) {
@@ -745,6 +830,8 @@ impl Ui {
                 }
             }
             Hit::Bar => {}
+            Hit::Cancel => if update::cancel() { self.sheet = None },
+            Hit::Update => if let Found::New(n) = update::found() { update::install(n) },
         }
         None
     }
@@ -752,6 +839,7 @@ impl Ui {
     fn at(&self, x: f32, y: f32) -> Option<Hit> {
         let top = if self.page.is_some() { TOP - 4.0 } else { 164.0 };
         let free = |h: &Hit| match h {
+            h if self.sheet.is_some() => matches!(h, Hit::Cancel | Hit::Update | Hit::Min | Hit::Max | Hit::Close),
             h if self.list.is_some() => matches!(h, Hit::Pick(_)),
             h if h.on_page() => y >= top && x > NAV,
             Hit::Tile(_) => y >= top,
@@ -814,6 +902,10 @@ impl Ui {
     }
 
     fn wheel(&mut self, by: f32) {
+        if let Some(s) = &mut self.sheet {
+            s.first = if by > 0.0 { s.first.saturating_sub(3) } else { s.first + s.below.min(3) };
+            return;
+        }
         if let Some(l) = &mut self.list {
             if let Some(Item::Choice(_, names, ..)) = self.items.get(l.item) {
                 l.first = (l.first as i32 - by.signum() as i32 * 2).clamp(0, names.len().saturating_sub(l.shown) as i32) as usize;
@@ -833,7 +925,7 @@ impl Ui {
     }
 
     fn letter(&mut self, c: char) -> Option<Key> {
-        if c == '\r' || c == '\t' || c == '\u{1B}' || self.list.is_some() || (c == ' ' && self.focus.is_some_and(|f| f != Hit::Search)) {
+        if c == '\r' || c == '\t' || c == '\u{1B}' || self.list.is_some() || self.sheet.is_some() || (c == ' ' && self.focus.is_some_and(|f| f != Hit::Search)) {
             return None;
         }
         let secret = self.typing && self.items.iter().any(|i| matches!(i, Item::Input(_, true, _)));
@@ -849,6 +941,15 @@ impl Ui {
         let held = |k: VIRTUAL_KEY| unsafe { GetKeyState(k.0 as i32) } < 0;
         let (ctrl, shift) = (held(VK_CONTROL), held(VK_SHIFT));
         let step = match k { VK_UP | VK_LEFT => -1, VK_DOWN | VK_RIGHT => 1, _ => 0i32 };
+        if self.sheet.is_some() {
+            match k {
+                VK_ESCAPE => return self.click(Hit::Cancel),
+                VK_RETURN => return self.click(Hit::Update),
+                _ if step != 0 => self.wheel(-step as f32),
+                _ => {}
+            }
+            return None;
+        }
         if let Some(l) = &mut self.list {
             let most = match self.items.get(l.item) { Some(Item::Choice(_, names, ..)) => names.len() as i32 - 1, _ => 0 };
             match k {
@@ -919,7 +1020,7 @@ impl Ui {
         let d = self.goal - self.scroll;
         self.scroll = if d.abs() < 0.5 { self.goal } else { self.scroll + d * 0.28 };
         self.flip = self.flip.filter(|f| f.1.elapsed().as_millis() < 180);
-        let moving = d.abs() >= 0.5 || self.flip.is_some() || self.came.elapsed().as_millis() < 200 || self.list.as_ref().is_some_and(|l| l.since.elapsed().as_millis() < 140);
+        let moving = d.abs() >= 0.5 || self.flip.is_some() || self.came.elapsed().as_millis() < 200 || self.list.as_ref().is_some_and(|l| l.since.elapsed().as_millis() < 140) || self.sheet.as_ref().is_some_and(|s| s.since.elapsed().as_millis() < 180);
         self.paper.light(moving)
     }
 
@@ -1030,6 +1131,7 @@ extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT
             panel::DATA | WM_SETTINGCHANGE | WM_DISPLAYCHANGE => {
                 let mut m = MSG::default();
                 while PeekMessageW(&mut m, Some(h), panel::DATA, panel::DATA, PM_REMOVE).as_bool() {}
+                if update::done() { _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) } // see `run`
                 with(|u| {
                     if msg != panel::DATA {
                         u.colours();
@@ -1086,6 +1188,10 @@ pub fn run(id: &str) {
             DispatchMessageW(&m);
         }
         drop(UI.take()); // while the threads that capture windows still run; at the very end this would wait for ever
+        update::finish();
+        if update::done() {
+            _ = std::process::Command::new(crate::setup::me()).args(["--settings", "squeegee"]).spawn(); // the new version, in our place
+        }
     }
 }
 
@@ -1114,6 +1220,39 @@ mod tests {
         u.came = Instant::now() - std::time::Duration::from_secs(1);
         u.step();
         u.draw();
+    }
+
+    /// Up to date there is nothing to press; a new version shows its changes, and nothing below the sheet can be reached.
+    #[test]
+    fn a_new_version_asks_first() {
+        let _alone = update::ALONE.lock();
+        let mut u = window(1200, 800);
+        update::pretend(Found::Current, Step::Idle);
+        u.go("squeegee");
+        assert!(matches!(&u.items[0], Item::Dull(t) if t.contains(update::VERSION)));
+        still(&mut u);
+        assert!(!u.hits.iter().any(|h| h.1 == Hit::Item(0)));
+        update::pretend(Found::New(update::example(40)), Step::Idle);
+        u.refresh();
+        u.click(Hit::Item(0));
+        for (w, h) in [(1200, 800), (760, 480), (300, 200), (40, 40)] {
+            u.resize(w * 3 / 2, h * 3 / 2, 1.5);
+            still(&mut u);
+        }
+        u.resize(1800, 1200, 1.5);
+        still(&mut u);
+        let r = u.hits.iter().find(|h| h.1 == Hit::Update).unwrap().0;
+        assert_eq!((u.at(r.x + 5.0, r.y + 5.0), u.at(LEFT + 20.0, TOP + 40.0)), (Some(Hit::Update), None));
+        for _ in 0..60 { u.wheel(-1.0); u.draw(); }
+        let s = u.sheet.as_ref().unwrap();
+        assert!(s.first > 40 && s.below == 0);
+        update::pretend(Found::New(update::example(40)), Step::Placing);
+        for _ in 0..2 { u.go_back(); u.go("sound"); u.key(VK_ESCAPE); }
+        assert!(u.sheet.is_some() && u.page.unwrap().id == "squeegee"); // too late to leave
+        update::pretend(Found::New(update::example(40)), Step::Idle);
+        u.go_back();
+        assert!(u.sheet.is_none() && u.page.unwrap().id == "squeegee");
+        update::pretend(Found::Current, Step::Idle);
     }
 
     #[test]
@@ -1213,6 +1352,11 @@ mod tests {
             still(&mut u);
             std::thread::sleep(std::time::Duration::from_millis(700));
             u.refresh();
+            if let Ok(s) = std::env::var("NEWS") {
+                update::pretend(Found::New(update::example(5)), match s.as_str() { "load" => Step::Loading(42), "bad" => Step::Failed("the file did not arrive as it was published".into()), _ => Step::Idle });
+                u.refresh();
+                if s != "page" { u.click(Hit::Item(0)); u.sheet.as_mut().unwrap().since -= std::time::Duration::from_secs(1) }
+            }
             if std::env::var("OPEN").is_ok() {
                 let i = u.items.iter().position(|i| matches!(i, Item::Choice(..))).unwrap();
                 u.click(Hit::Item(i));
