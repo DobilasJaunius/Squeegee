@@ -590,7 +590,7 @@ impl Desk {
 }
 
 /// Changes a setting and tells everyone, us too.
-fn change(edit: impl FnOnce(&mut Config)) {
+pub fn change(edit: impl FnOnce(&mut Config)) {
     let mut c = Config::load();
     edit(&mut c);
     if let Err(e) = c.save() {

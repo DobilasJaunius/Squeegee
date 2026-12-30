@@ -104,6 +104,47 @@ pub fn pins_changed() {
     std::thread::spawn(|| { unsafe { _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED) }; send(News::Places(places())) });
 }
 
+// ---- how a folder is shown
+
+/// Chosen in a folder, it stays with that folder. The others look as Settings say.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct View { grid: bool, zoom: f32, sort: (usize, bool) }
+
+fn views_file() -> std::path::PathBuf {
+    std::env::current_exe().unwrap_or_default().with_file_name("squeegee-views.txt")
+}
+
+/// One folder a line. ponytail: by its path, so one that is moved or renamed begins anew.
+fn views(text: &str) -> Vec<(String, View)> {
+    text.lines().filter_map(|l| {
+        let p: Vec<&str> = l.splitn(5, '\t').collect();
+        let [grid, zoom, by, down, path] = p[..] else { return None };
+        Some((path.to_string(), View { grid: grid == "1", zoom: (zoom.parse::<i32>().ok()? as f32 / 100.0).clamp(0.5, 3.4), sort: (by.parse().ok().filter(|b| *b < HEADS.len())?, down == "1") }))
+    }).collect()
+}
+
+fn view_of(path: &str) -> View {
+    let own = views(&std::fs::read_to_string(views_file()).unwrap_or_default()).into_iter().find(|v| v.0.to_lowercase() == path.to_lowercase());
+    own.map_or_else(|| { let c = Config::load(); View { grid: c.grid == 1, zoom: c.view_zoom as f32 / 100.0, sort: (0, false) } }, |v| v.1)
+}
+
+fn keep_view(path: &str, v: View) {
+    let mut all = views(&std::fs::read_to_string(views_file()).unwrap_or_default());
+    all.retain(|o| o.0.to_lowercase() != path.to_lowercase());
+    all.push((path.into(), v));
+    let text: String = all.iter().map(|(p, v)| format!("{}\t{}\t{}\t{}\t{p}\n", v.grid as i32, (v.zoom * 100.0).round(), v.sort.0, v.sort.1 as i32)).collect();
+    if let Err(e) = std::fs::write(views_file(), text) { win::note(&format!("could not save how a folder is shown: {e}")) }
+}
+
+/// How many folders have a view of their own.
+pub fn own_views() -> usize {
+    views(&std::fs::read_to_string(views_file()).unwrap_or_default()).len()
+}
+
+pub fn forget_views() {
+    _ = std::fs::remove_file(views_file());
+}
+
 // ---- reading
 
 fn hidden_too() -> bool {
@@ -334,8 +375,8 @@ thread_local!(static UI: RefCell<Option<Ui>> = const { RefCell::new(None) });
 
 impl Ui {
     fn new(hwnd: HWND, scale: f32) -> Self {
-        let zoom = Config::load().view_zoom as f32 / 100.0;
-        Ui { paper: Ink::new(hwnd, scale), tabs: vec![Tab::default()], at: 0, places: vec![], grid: Config::load().grid == 1, bare: endings_hidden(), focus: Focus::List, address: Field::default(), name: Field::default(),
+        let View { grid, zoom, .. } = view_of("");
+        Ui { paper: Ink::new(hwnd, scale), tabs: vec![Tab::default()], at: 0, places: vec![], grid, bare: endings_hidden(), focus: Focus::List, address: Field::default(), name: Field::default(),
             pics: HashMap::new(), wishes: vec![], halves: HashMap::new(), band: None, press: None, drag: 0.0, typed: (String::new(), None), want: None, cut: (vec![], 0), watch: 0, came: Instant::now(), zoom: (zoom, zoom), hold: (0, 0.0), old: vec![], order: false, told: None }
     }
 
@@ -392,7 +433,27 @@ impl Ui {
         self.watch = shell::watch(h, self.watch, &path);
         if !h.is_invalid() { unsafe { _ = SetWindowTextW(h, &HSTRING::from(title(&path))) } }
         (self.band, self.press) = (None, None);
+        self.look();
         self.came = Instant::now();
+    }
+
+    /// Shows the folder the way it is meant to be shown.
+    fn look(&mut self) {
+        let v = view_of(&self.now().path);
+        (self.grid, self.zoom) = (v.grid, (v.zoom, v.zoom));
+        let t = self.tab();
+        if t.query.is_empty() && t.sort != v.sort {
+            t.sort = v.sort;
+            if !t.path.is_empty() { sort(&mut t.items, v.sort) }
+        }
+    }
+
+    /// Something about the view was changed by hand. What is done to the results of a search is over with the search.
+    fn keep(&self) -> bool {
+        let t = self.now();
+        let folder = !t.path.is_empty() && t.query.is_empty();
+        if folder { keep_view(&t.path, View { grid: self.grid, zoom: self.zoom.1, sort: t.sort }) }
+        folder
     }
 
     fn load(&mut self) {
@@ -413,6 +474,7 @@ impl Ui {
         SEARCH.store(0, Relaxed);
         let t = self.tab();
         (t.items, t.caret, t.anchor, t.scroll, t.goal, t.read) = (vec![], 0, 0, 0.0, 0.0, None);
+        if t.query.is_empty() { self.look() }
         self.load();
     }
 
@@ -928,7 +990,7 @@ impl Ui {
         }
         if self.old.len() > 12 { self.old.drain(..2); }
         self.zoom.1 = to;
-        _ = Config { view_zoom: (to * 100.0).round() as i32, ..Config::load() }.save();
+        self.keep();
     }
 
     /// What the pin button is about: the chosen one, or else the folder itself.
@@ -1090,13 +1152,14 @@ impl Ui {
             Hit::Grid(g) => if self.grid != g {
                 (self.grid, self.came) = (g, Instant::now());
                 (self.tab().scroll, self.tab().goal) = (0.0, 0.0);
-                _ = Config { grid: g as i32, ..Config::load() }.save();
+                if self.keep() { self.told = Some((format!("{} always shows like this now", title(&self.now().path)), Instant::now())) }
             },
             Hit::Head(i) => {
                 let t = self.tab();
                 t.sort = (i, t.sort.0 == i && !t.sort.1);
                 sort(&mut t.items, t.sort);
                 t.goal = 0.0;
+                self.keep();
             }
             Hit::Tool(i) => return self.tool(i),
             _ => {}
@@ -1484,6 +1547,7 @@ mod tests {
     }
 
     fn window(path: &str) -> Ui {
+        forget_views();
         let mut u = Ui::new(HWND::default(), 1.5);
         u.paper.resize(1680, 1080, 1.5);
         u.grid = false;
@@ -1572,6 +1636,43 @@ mod tests {
         assert_eq!(u.now().path.to_lowercase(), r"c:\windows\system32");
         assert!(matches!(u.key(VK_Z, true, false, false), Some(Do::Turn(true))) && matches!(u.key(VK_Y, true, false, false), Some(Do::Turn(false))));
         _ = std::fs::remove_file(std::env::current_exe().unwrap().with_extension("ini"));
+    }
+
+    #[test]
+    fn a_folder_keeps_its_own_view() {
+        let _one = ONE.lock().unwrap();
+        let mut u = window("");
+        let way = |u: &Ui| (u.grid, u.zoom.1, u.now().sort);
+        u.go(r"C:\Windows");
+        let usual = way(&u);
+        u.click(Hit::Grid(!usual.0));
+        u.enlarge(2.0, 0.0);
+        u.click(Hit::Head(1));
+        let own = way(&u);
+        assert!(own.0 != usual.0 && own.1 != usual.1 && own.2 == (1, false));
+        u.go(r"C:\Windows\System32");
+        assert_eq!(way(&u), usual); // not the ones below it
+        u.up();
+        assert_eq!(way(&u), own);
+        u.open_tab(r"C:\Users");
+        assert_eq!(way(&u), usual);
+        u.turn(0);
+        assert_eq!(way(&u), own);
+        u.go(r"c:\windows\system32");
+        u.go(r"c:\WINDOWS");
+        assert_eq!((way(&u), own_views()), (own, 1));
+        // what is found may look different, but only until the search is over
+        u.tab().query.text = "x".into();
+        u.click(Hit::Grid(!own.0));
+        u.click(Hit::Head(3));
+        assert!(way(&u) != own);
+        u.click(Hit::Clear);
+        assert_eq!((way(&u), own_views()), (own, 1));
+        assert!(views("1\t100\t9\t0\tC:\\x\nnonsense\n1\t\t0\t0\ty").is_empty());
+        forget_views();
+        u.up();
+        u.back(false);
+        assert_eq!(way(&u), usual);
     }
 
     #[test]

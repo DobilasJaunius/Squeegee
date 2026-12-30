@@ -272,7 +272,7 @@ pub enum Key {
     App(usize), Remove(usize), Startup(usize),
     GameMode, Animations,
     Check, News, // of versions
-    Row(usize), ResetRows, WithWindows, Template(usize),
+    Row(usize), ResetRows, Views, WithWindows, Template(usize),
     Filter,
     Line(&'static Line), Do(Do),
     Fold(String, String), // a row to fold out, and what its text box begins with
@@ -729,6 +729,7 @@ impl Data {
             }
             Key::Check => update::check(true),
             Key::News => {} // the window shows them
+            Key::Views => crate::files::forget_views(),
             Key::ResetRows => store(&Config::default()),
             Key::Template(i) => {
                 let mut c = Config::load();
@@ -832,6 +833,9 @@ fn rows(id: &str) -> Vec<Item> {
     }
     if id == "squeegee-behavior" {
         v.insert(0, Toggle("Start with Windows".into(), crate::setup::starts(), Act::Set(Key::WithWindows)));
+        let n = crate::files::own_views();
+        v.extend([head("Folders with their own view"), text("List or pictures, size and order that you choose inside a folder stay with that folder. All others show as set above."),
+            if n == 0 { Dull("No folder has its own".into()) } else { button(&format!("Forget {n} own view{}", if n == 1 { "" } else { "s" }), Key::Views) }]);
         v.extend([head("Start over"), text("Puts every setting of Squeegee back, on all six pages."), button("Reset", Key::ResetRows)]);
     }
     v

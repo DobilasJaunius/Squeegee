@@ -1262,6 +1262,8 @@ fn menu(i: usize) {
             add(14, "Settings");
             line();
         }
+        let c = config::Config::load();
+        if c.autohide == 1 { add(15, if c.handle == 1 { "Hide handle" } else { "Show handle" }) }
         add(11, "Task Manager");
         add(4, "Squeegee settings");
         add(3, "Quit Squeegee");
@@ -1293,6 +1295,7 @@ fn menu(i: usize) {
             12 => win::launch("wt.exe"),
             13 => win::toggle_desktop(),
             14 => win::launch("ms-settings:"),
+            15 => widgets::change(|c| c.handle = 1 - c.handle),
             n if n >= OPEN => if let Some(h) = windows.get(n - OPEN) { win::focus(*h) },
             _ => {}
         }

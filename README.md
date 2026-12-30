@@ -12,7 +12,7 @@ A liquid glass dock for Windows 11, in place of the taskbar. Written in Rust, dr
 - **Widgets** on the desktop: clock, processor, memory, graphics and network, the apps that use the most, calendar, music, disks. Pick a template or drag them where you like.
 - **Glass pop-ups** for volume, brightness and airplane mode.
 - **Start** with search, and panels for network, sound, battery, calendar and tray icons.
-- **Files**, a file browser with tabs, search, Quick access, zoom, and undo and redo that also work after a restart. Folders opened from other programs come here too.
+- **Files**, a file browser with tabs, search, Quick access, zoom, a view of its own for each folder, and undo and redo that also work after a restart. Folders opened from other programs come here too.
 - **Settings** laid out like those of Windows 10, and a light **Task Manager**.
 - **Glass right-click menus and Alt+Tab.** Hold Shift while dragging an icon out to snap the window.
 
