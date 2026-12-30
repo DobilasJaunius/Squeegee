@@ -1,8 +1,8 @@
-<img src="app/icon.png" width="96" align="right" alt="">
+<p align="center"><img src="app/icon.png" width="112" alt=""></p>
 
-# Squeegee
+<h1 align="center">Squeegee</h1>
 
-A liquid glass dock for Windows 11, in place of the taskbar. Written in Rust, drawn by itself: no browser engine inside, one file of about 2 MB.
+A liquid glass dock for Windows 11, in place of the taskbar. Written in Rust, drawn by itself: no browser engine inside, one file of about 2.5 MB.
 
 ![The settings window](app/settings.png)
 
