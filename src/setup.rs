@@ -40,9 +40,14 @@ fn at_home() -> bool {
     me().parent().is_some_and(|p| p.as_os_str().eq_ignore_ascii_case(home().as_os_str()))
 }
 
+/// The same program is given away as Squeegee-Setup.exe too. Under such a name it does nothing but install.
+fn only_installs(exe: &Path) -> bool {
+    exe.file_stem().is_some_and(|n| n.to_string_lossy().to_lowercase().contains("setup"))
+}
+
 /// True for a fresh download: neither installed nor used from where it is.
 pub fn needed() -> bool {
-    !at_home() && !me().with_extension("ini").exists()
+    only_installs(&me()) || !at_home() && !me().with_extension("ini").exists()
 }
 
 /// Says so and gives false on a Windows without the fonts, taskbar and window capture this is made for.
@@ -205,6 +210,7 @@ struct Ui {
     turned: f32, // the switch on its way, 0 to 1
     last: Instant,
     there: bool, // an older version, to be replaced
+    only: bool,  // see `only_installs`
     said: String,
 }
 
@@ -214,7 +220,7 @@ impl Ui {
     fn new(h: HWND, scale: f32) -> Ui {
         let there = home().join("squeegee.exe").exists();
         let on = !there || starts();
-        Ui { paper: Ink::new(h, scale), icon: win::icon(&me().to_string_lossy(), (72.0 * scale) as i32).unwrap_or_default(), with_windows: on, turned: on as u8 as f32, last: Instant::now(), there, said: String::new() }
+        Ui { paper: Ink::new(h, scale), icon: win::icon(&me().to_string_lossy(), (72.0 * scale) as i32).unwrap_or_default(), with_windows: on, turned: on as u8 as f32, last: Instant::now(), there, only: only_installs(&me()), said: String::new() }
     }
 
     fn at(&self, x: f32, y: f32) -> Option<Hit> {
@@ -261,8 +267,8 @@ impl Ui {
         p.tile(r, 12.0, 38.0 + 20.0 * lit);
         p.fill(rect(r.x + 1.0, r.y + 1.0, 42.0, 22.0), 11.0, k.accent, 235.0 * t);
         p.fill(rect(r.x + 3.0 + 16.0 * t, r.y + 3.0, 22.0, 18.0), 9.0, mix([255; 3], k.on, t), 255.0);
-        self.button(rect(36.0, 322.0, w - 72.0, 40.0), if self.there { "Update" } else { "Install" }, Hit::Install, true);
-        self.button(rect(36.0, 372.0, w - 72.0, 36.0), "Use without installing", Hit::Here, false);
+        self.button(rect(36.0, if self.only { 340.0 } else { 322.0 }, w - 72.0, 40.0), if self.there { "Update" } else { "Install" }, Hit::Install, true);
+        if !self.only { self.button(rect(36.0, 372.0, w - 72.0, 36.0), "Use without installing", Hit::Here, false) }
         let p = &mut self.paper;
         let small = "Only for you, no administrator needed. Remove it in Windows Settings, Apps.";
         let wide = p.wide(small, 11.5, 400);
@@ -412,6 +418,12 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    #[test]
+    fn a_setup_is_known_by_its_name() {
+        assert!(["Squeegee-Setup.exe", "squeegee-setup (1).exe"].iter().all(|n| only_installs(Path::new(n))));
+        assert!(!only_installs(Path::new(r"C:\setup\squeegee.exe")));
+    }
+
     /// The version in the file's properties is written by hand, in app/squeegee.rc.
     #[test]
     fn the_file_says_the_same_version() {
@@ -427,6 +439,7 @@ mod tests {
         let mut glass = Pane::new(|| {}, crate::pane::sky()).unwrap();
         unsafe { _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
         let mut u = Ui::new(HWND::default(), 1.5);
+        u.only = std::env::var("ONLY").is_ok();
         u.icon = win::icon(&std::env::var("EXE").unwrap(), 108).unwrap();
         u.paper.resize((SIZE.0 * 1.5) as i32, (SIZE.1 * 1.5) as i32, 1.5);
         u.paper.colours();

@@ -20,8 +20,10 @@ Nearly all of this can be turned off by itself under Settings > Squeegee.
 
 ## Install
 
-1. Download `squeegee.exe` from the [latest release](../../releases/latest).
+1. Download `Squeegee-Setup.exe` from the [latest release](../../releases/latest).
 2. Start it and choose **Install**. It needs no administrator.
+
+`squeegee.exe` beside it is the same program for use without installing.
 
 The file is not signed, so SmartScreen may say that it does not know the program: *More info*, then *Run anyway*. If you would rather not trust a stranger's file, build it yourself, see below.
 
