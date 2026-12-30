@@ -1,4 +1,5 @@
-# Builds squeegee.exe on every push. A tag such as v0.9.0 also makes a release with it.
+# Builds squeegee.exe on every push. A tag such as v0.9.0 also makes a release with it, and with app/notes.md,
+# which people read before they update.
 name: build
 on:
   push:
@@ -26,4 +27,4 @@ jobs:
         run: |
           cp target/release/squeegee.exe target/release/Squeegee-Setup.exe # the name makes it an installer, see setup.rs
           sha256sum target/release/squeegee.exe
-          gh release create "$GITHUB_REF_NAME" target/release/Squeegee-Setup.exe target/release/squeegee.exe --title "Squeegee ${GITHUB_REF_NAME#v}" --generate-notes
+          gh release create "$GITHUB_REF_NAME" target/release/Squeegee-Setup.exe target/release/squeegee.exe --title "Squeegee ${GITHUB_REF_NAME#v}" --notes-file app/notes.md
