@@ -1,0 +1,3 @@
+# The C runtime goes into the exe, so it starts on computers without the Visual C++ package.
+[target.'cfg(target_env = "msvc")']
+rustflags = ["-C", "target-feature=+crt-static"]

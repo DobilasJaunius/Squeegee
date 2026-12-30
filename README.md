@@ -1,0 +1,60 @@
+<img src="app/icon.png" width="96" align="right" alt="">
+
+# Squeegee
+
+A liquid glass dock for Windows 11, in place of the taskbar. Written in Rust, drawn by itself: no browser engine inside, one file of about 2 MB.
+
+![The settings window](app/settings.png)
+
+## What it does
+
+- **Dock and status pill** that bend and blur what is behind them, on every screen. Hover an app to see its windows live, drag an icon out to open the app where you drop it. They can also stay out of the way until the mouse touches a small glass handle, which grows into the dock, or the bottom edge, so windows get the whole screen.
+- **Widgets** on the desktop: clock, processor, memory, graphics and network, the apps that use the most, calendar, music, disks. Pick a template or drag them where you like.
+- **Glass pop-ups** for volume, brightness and airplane mode.
+- **Start** with search, and panels for network, sound, battery, calendar and tray icons.
+- **Files**, a file browser with tabs, search, Quick access, zoom, and undo and redo that also work after a restart. Folders opened from other programs come here too.
+- **Settings** laid out like those of Windows 10, and a light **Task Manager**.
+- **Glass right-click menus and Alt+Tab.** Hold Shift while dragging an icon out to snap the window.
+
+Nearly all of this can be turned off by itself under Settings > Squeegee.
+
+## Install
+
+1. Download `squeegee.exe` from the [latest release](../../releases/latest).
+2. Start it and choose **Install**. It needs no administrator.
+
+The file is not signed, so SmartScreen may say that it does not know the program: *More info*, then *Run anyway*. If you would rather not trust a stranger's file, build it yourself, see below.
+
+To update, download the new file and do the same. To remove it, use *Settings > Apps > Installed apps* in Windows.
+
+Needs Windows 11 on an x64 processor and a graphics driver with Direct3D 11.
+
+## What it changes on your computer
+
+- The program and its settings are in `%LOCALAPPDATA%\Programs\Squeegee`. There is no service and no driver, nothing is loaded into Explorer, and nothing is sent anywhere.
+- The Windows taskbar is hidden while Squeegee runs. A second small process waits beside it and brings the taskbar and the volume pop-up of Windows back however Squeegee ends, also after a crash. `squeegee --restore` does it by hand.
+- While it runs, it handles the Windows key, Win+E, Win+I, Alt+Tab and Ctrl+Shift+Esc itself, and is set as the program that opens folders. That entry is made so that Windows forgets it at the next restart.
+- Squeegee's Settings change the same settings of Windows as its own Settings app. Windows asks for permission where they count for everybody.
+
+## Known limits
+
+- The windows are drawn by hand and screen readers find nothing in them.
+- English only.
+- Some parts use calls that Microsoft does not document (power mode, choosing the sound output, reading tray icons), so a Windows update can break them.
+
+## Build
+
+With [Rust](https://rustup.rs) and the Visual C++ build tools:
+
+```
+cargo build --release
+cargo test
+```
+
+Tests marked as ignored open windows or change settings for a moment. `app/make.ps1` makes the icon and the file details again.
+
+Your own hover sound: put a `hover.wav` beside `squeegee.exe`.
+
+## License
+
+[MIT](LICENSE). Not connected to Microsoft. Windows is a trademark of Microsoft.

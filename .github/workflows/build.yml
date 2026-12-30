@@ -1,0 +1,28 @@
+# Builds squeegee.exe on every push. A tag such as v0.9.0 also makes a release with it.
+name: build
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+permissions:
+  contents: write
+jobs:
+  exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      # most tests need a real desktop, so run `cargo test` on your own computer; here they only have to compile
+      - run: cargo test --locked --no-run
+      - run: cargo build --locked --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: squeegee
+          path: target/release/squeegee.exe
+      - if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum target/release/squeegee.exe
+          gh release create "$GITHUB_REF_NAME" target/release/squeegee.exe --title "Squeegee ${GITHUB_REF_NAME#v}" --generate-notes
