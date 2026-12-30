@@ -1,7 +1,4 @@
-- Settings > Squeegee has an update button. It shows your version, or offers a newer one with its list of changes.
-- Updating or closing Squeegee no longer leaves old widgets or docks on other screens behind.
-- Lists and sheets in Settings have clean round corners.
-
-0.9.0 has no update button yet: if you have it, download Squeegee-Setup.exe below once and run it. Your settings stay.
+- Files: every folder keeps its own view. Choose list or pictures, size and order in a folder, and it stays that way there. All others follow Settings > Squeegee > Behavior.
+- Right-click the dock to hide or show the small handle, for example while you play.
 
 The files are not signed, so SmartScreen may say that it does not know the program: More info, then Run anyway.
