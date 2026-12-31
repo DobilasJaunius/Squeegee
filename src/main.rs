@@ -310,7 +310,7 @@ impl App {
                 self.reserved = RECT::default();
                 win::unreserve(self.dock);
             }
-            return win::set_bottom(&win::ours(), self.screen.area.bottom);
+            return win::set_bottom(&win::ours(), self.screen.area.bottom - win::RIM);
         }
         let area = self.screen.area;
         let rows = RECT { top: self.floor() - self.px(PILL + GAP + ABOVE) as i32, bottom: area.bottom - self.bar_h, ..area };

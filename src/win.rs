@@ -1397,6 +1397,10 @@ pub fn reserve(hwnd: HWND, rows: RECT) {
     }
 }
 
+/// Rows that maximized windows leave free at the bottom while the bar is away, as with a hidden taskbar of Windows. Over the
+/// whole screen they would count as fullscreen, and see-through ones such as Claude then keep pieces of what they showed before.
+pub const RIM: i32 = 1;
+
 /// Sets where maximized windows end. Windows forgets this by itself, and Explorer sets its own value now and then,
 /// so call it again.
 pub fn set_bottom(m: &Monitor, bottom: i32) {
@@ -1420,7 +1424,7 @@ pub fn restore_bottom() {
     if unsafe { SHAppBarMessage(ABM_GETSTATE, &mut bar) } as u32 & ABS_AUTOHIDE != 0 { return } // the user has it that way
     for h in taskbars() {
         let (m, mut r) = (monitor_of(h), RECT::default());
-        if unsafe { GetWindowRect(h, &mut r) }.is_ok() && r.bottom == m.area.bottom && r.top > m.area.top && m.work.bottom == m.area.bottom {
+        if unsafe { GetWindowRect(h, &mut r) }.is_ok() && r.bottom == m.area.bottom && r.top > m.area.top && m.work.bottom >= m.area.bottom - RIM {
             set_bottom(&m, r.top);
         }
     }
