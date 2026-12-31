@@ -368,6 +368,18 @@ pub fn exe_of(pid: u32) -> String {
     }
 }
 
+/// The app id of a program from the Store; many of those do not put it on their windows.
+fn store_id(pid: u32) -> String {
+    let mut buf = [0u16; 256];
+    let mut n = buf.len() as u32;
+    unsafe {
+        let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return String::new() };
+        let found = windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId(p, &mut n, Some(PWSTR(buf.as_mut_ptr()))).is_ok();
+        _ = CloseHandle(p);
+        if found { String::from_utf16_lossy(&buf[..n as usize]).trim_end_matches('\0').into() } else { String::new() }
+    }
+}
+
 pub fn app_of(hwnd: HWND) -> AppId {
     unsafe {
         let mut app = AppId::default();
@@ -379,6 +391,10 @@ pub fn app_of(hwnd: HWND) -> AppId {
         app.exe = exe_of(pid);
         if app.id.is_empty() && app.exe.to_ascii_lowercase().ends_with("\\windows\\explorer.exe") {
             app.id = "Microsoft.Windows.Explorer".into();
+        }
+        // only for files of Store apps: a terminal started by one inherits its id, and is still a terminal
+        if app.id.is_empty() && app.exe.to_ascii_lowercase().contains("\\windowsapps\\") {
+            app.id = store_id(pid);
         }
         app
     }
