@@ -53,6 +53,7 @@ pub struct Pill {
     pub tone: Option<[f32; 3]>, // that colour, or None for the one opposite to the text
     pub dark: bool, // starts with dark text
     pub from: Option<Form>, // what it grows out of, see `grow`
+    pub stays: bool, // that one is to be seen also while the bar is away
 }
 
 pub const CAP: f32 = 0.36; // see lens.hlsl: as bright as a window may get behind white text
@@ -64,6 +65,7 @@ pub fn sigma(radius: f32) -> f32 {
 
 /// Dock, status pill, the small handle that shows while those are away, open panel, pop-up.
 const N: usize = 5;
+pub const STATUS: usize = 1;
 pub const OVAL: usize = 2;
 pub const PANEL: usize = 3;
 pub const POPUP: usize = 4;
@@ -101,17 +103,17 @@ fn grown() -> f32 {
     f32::from_bits(GROWN.load(Relaxed))
 }
 
-static SEEN: [AtomicU32; N] = [const { AtomicU32::new(0) }; N]; // how much of the handle and the pop-up can be seen, 0 to 255
+static SEEN: [AtomicU32; N] = [AtomicU32::new(0), AtomicU32::new(255), AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)]; // how much of the status pill, the handle and the pop-up can be seen, 0 to 255
 
 pub fn fade(i: usize, seen: u8) {
     if SEEN[i].swap(seen as u32, Relaxed) != seen as u32 { ring() }
 }
 
-fn on_screen(i: usize, hidden: bool) -> bool {
-    if i == OVAL { SEEN[i].load(Relaxed) > 0 } else { i > OVAL || !hidden }
+fn on_screen(i: usize, p: &Pill, hidden: bool) -> bool {
+    if i == OVAL { SEEN[i].load(Relaxed) > 0 } else { i > OVAL || !hidden || p.stays }
 }
 
-/// Nothing but the handle is shown, but everything stays as it was.
+/// Nothing but the handle and what stays is shown, but everything stays as it was.
 pub fn hide(hidden: bool) {
     change(|s| s.hidden = hidden);
 }
@@ -210,7 +212,7 @@ fn thread() {
 fn wait_until_needed() {
     loop {
         let (pills, hidden) = { let s = SHARED.lock().unwrap(); (s.pills.clone(), s.hidden) };
-        if pills.iter().all(|p| p.is_none()) || pills.iter().enumerate().any(|(i, p)| on_screen(i, hidden) && p.as_ref().is_some_and(|p| !p.behind(i).is_empty())) {
+        if pills.iter().all(|p| p.is_none()) || pills.iter().enumerate().any(|(i, p)| p.as_ref().is_some_and(|p| on_screen(i, p, hidden) && !p.behind(i, hidden).is_empty())) {
             return;
         }
         unsafe { WaitForSingleObject(bell(), 250) };
@@ -224,10 +226,10 @@ impl Pill {
         RECT { left: x, top: y, right: x + self.rect.w as i32, bottom: y + self.rect.h as i32 }
     }
 
-    /// Icons only reach below a bar that lets windows use the whole screen. The handle leaves them out: it would keep the
-    /// graphics part loaded all day.
-    fn behind(&self, i: usize) -> Vec<(isize, RECT)> {
-        behind(HWND(self.owner as _), self.area(), i > OVAL || self.from.is_some())
+    /// Icons only reach below a bar that lets windows use the whole screen. The handle and what stays in the corner leave them out: they
+    /// would keep the graphics part loaded all day.
+    fn behind(&self, i: usize, hidden: bool) -> Vec<(isize, RECT)> {
+        behind(HWND(self.owner as _), self.area(), i > OVAL || self.from.is_some() && !hidden)
     }
 
     /// How it looks right now, with its blur and corner radius. `ink` is the shade of the text on it, 0 white to 1 dark.
@@ -731,8 +733,9 @@ impl Lens {
             let mut m = D3D11_MAPPED_SUBRESOURCE::default();
             self.kit.ctx.Map(&cv.probe, 0, D3D11_MAP_READ, 0, Some(&mut m))?;
             let at = |v: f32| v as usize >> MIP;
-            let (x0, x1) = (at(p.rect.x) + 1, at(p.rect.x + p.rect.w).max(at(p.rect.x) + 2));
-            let (y0, y1) = (at(p.rect.y) + 1, at(p.rect.y + p.rect.h).max(at(p.rect.y) + 2));
+            let r = p.from.as_ref().filter(|_| p.stays && grown() == 0.0).map_or(&p.rect, |f| &f.rect);
+            let (x0, x1) = (at(r.x) + 1, at(r.x + r.w).max(at(r.x) + 2));
+            let (y0, y1) = (at(r.y) + 1, at(r.y + r.h).max(at(r.y) + 2));
             let mut img = Image::new((x1 - x0) as i32, (y1 - y0) as i32);
             for y in y0..y1 {
                 for x in x0..x1 {
@@ -802,14 +805,15 @@ impl Lens {
             }
 
             let mut now: [Vec<(isize, RECT)>; N] = Default::default();
-            for (i, p) in pills.iter().enumerate().filter(|(i, _)| on_screen(*i, hidden)) {
-                now[i] = p.as_ref().map(|p| p.behind(i)).unwrap_or_default();
+            for (i, p) in pills.iter().enumerate() {
+                now[i] = p.as_ref().filter(|p| on_screen(i, p, hidden)).map(|p| p.behind(i, hidden)).unwrap_or_default();
             }
             let easy = hidden && pills[PANEL].is_none() && pills[POPUP].is_none();
             self.kit.pace(if easy { EASY } else { FAST });
             for i in 0..N {
                 let (Some(c), Some(p)) = (&self.canvas[i], &pills[i]) else { continue };
-                let want = if i == OVAL || i == POPUP { SEEN[i].load(Relaxed) } else { (p.now(0.0).0.seen * 255.0) as u32 };
+                let form = (p.now(0.0).0.seen * 255.0) as u32;
+                let want = match i { OVAL | POPUP => SEEN[i].load(Relaxed), STATUS => form * SEEN[i].load(Relaxed) / 255, _ => form };
                 if std::mem::replace(&mut seen[i], want) != want {
                     unsafe {
                         c.fade.SetOpacity2(want as f32 / 255.0)?;

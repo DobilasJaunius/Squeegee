@@ -9,7 +9,7 @@ use windows::Win32::System::Registry::*;
 use windows::Win32::System::SystemInformation::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{GUID, HSTRING, PWSTR, w};
+use windows::core::{PCWSTR, GUID, HSTRING, PWSTR, w};
 
 pub mod reg {
     use super::*;
@@ -289,9 +289,17 @@ pub fn recent_wallpapers() -> Vec<String> {
 }
 
 pub fn choose_picture(owner: HWND) -> Option<String> {
+    choose(owner, w!("Pictures"), w!("*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tif;*.tiff;*.webp;*.heic;*.jxr"))
+}
+
+pub fn choose_sound(owner: HWND) -> Option<String> {
+    choose(owner, w!("Sounds"), w!("*.wav;*.mp3;*.m4a;*.aac;*.wma;*.flac;*.ogg;*.opus;*.mp4"))
+}
+
+fn choose(owner: HWND, name: PCWSTR, kinds: PCWSTR) -> Option<String> {
     unsafe {
         let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
-        d.SetFileTypes(&[Common::COMDLG_FILTERSPEC { pszName: w!("Pictures"), pszSpec: w!("*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tif;*.tiff;*.webp;*.heic;*.jxr") }]).ok()?;
+        d.SetFileTypes(&[Common::COMDLG_FILTERSPEC { pszName: name, pszSpec: kinds }]).ok()?;
         d.Show(Some(owner)).ok()?;
         Some(win::take(d.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?))
     }

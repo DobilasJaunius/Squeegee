@@ -1,12 +1,14 @@
 //! The settings window, laid out like the one of Windows 10 but made of glass: tiles first, then a list of pages at the left
 //! and one page at the right. ink.rs has the drawing and the window. Runs as its own process, so it costs nothing while closed. pages.rs says what is on each page.
 //! ponytail: drawn by hand, so screen readers find nothing in it; that needs a UI Automation provider.
+use crate::config::Config;
 use crate::field::Field;
 use crate::ink::{self, BEHIND, Ink, LOOK, RADIUS, RED, Rgb, TITLE, mix, rect, tell, within};
 use crate::glass::{Image, Rect};
 use crate::more::Do;
 use crate::pages::{self, ALL, Act, Data, Item, Key, Page};
 use crate::pane::Pane;
+use crate::sound::When;
 use crate::update::{self, Found, Step};
 use crate::{panel, system, win};
 use std::cell::RefCell;
@@ -33,6 +35,9 @@ const LEFT: f32 = NAV + 24.0; // where a page begins
 const WIDE: f32 = 548.0; // of a page
 const FIELD: f32 = 296.0; // of a slider, list or text box
 const KNOB: f32 = 26.0; // of a slider
+const SHORT: f32 = 164.0; // a slider on a card,
+const VALUE: f32 = 58.0; // the number behind it,
+const SIDE: f32 = 18.0; // and how far things stay away from the edge of the card
 const LOW: f32 = 24.0; // the scroll bar stays out of the round corner
 const ROW: f32 = 36.0; // of an open list
 const TOP: f32 = 112.0; // where the part that scrolls begins
@@ -297,7 +302,18 @@ impl Ui {
         let start = TOP + 8.0 + 24.0 * t * t;
         let mut y = start;
         let items = std::mem::take(&mut self.items);
+        let card = |i: &&Item| matches!(i, Item::Card(..));
         for (i, item) in items.iter().enumerate() {
+            match (i > 0 && card(&&items[i - 1]), card(&item)) {
+                (false, true) => {
+                    y += 6.0;
+                    let high: f32 = items[i..].iter().take_while(card).map(|c| self.card(c, wide).0).sum();
+                    self.paper.tile(rect(LEFT, y - self.scroll, wide, high), 18.0, 16.0);
+                }
+                (true, true) => self.paper.fill(rect(LEFT + SIDE, y - self.scroll - 0.5, wide - 2.0 * SIDE, 1.0), 0.5, k.ink, 26.0),
+                (true, false) => y += 10.0,
+                _ => {}
+            }
             let row = |i: &Item| matches!(i, Item::Entry { .. } | Item::Flip(..));
             if i > 0 && row(&items[i - 1]) && !row(item) {
                 y += 10.0; // a list ends
@@ -332,6 +348,42 @@ impl Ui {
         self.paper.fill(rect(x - 10.0, y, w + 36.0, 27.0), 13.5, k.ink, 34.0 * lit);
         self.paper.say(t, x, y + 13.0, 14.0, 500, k.accent, most);
         self.paper.glyph('\u{E76C}', x + w + 12.0 + 2.0 * lit, y + 14.0, 9.0, k.accent); // says that it leads somewhere, white on white text would not
+    }
+
+    /// How high a card is, the lines of its name and of its small text, and how wide its control.
+    fn card(&mut self, item: &Item, wide: f32) -> (f32, Vec<String>, Vec<String>, f32) {
+        let Item::Card(name, about, what) = item else { return Default::default() };
+        let control = match &**what {
+            Item::Toggle(..) => 82.0,
+            Item::Slider(..) => SHORT + VALUE,
+            Item::Choice(_, names, ..) => (names.iter().map(|n| self.paper.wide(n, 14.0, 600)).fold(0.0, f32::max) + 54.0).max(130.0).min(wide * 0.5),
+            Item::Button(t, _) => (self.paper.wide(t, 14.0, 500) + 36.0).max(96.0),
+            Item::Text(t) if !t.is_empty() => self.paper.wide(t, 14.0, 400),
+            _ => 0.0,
+        };
+        let room = (wide - 2.0 * SIDE - control - 14.0).max(20.0);
+        let (name, mut small) = (self.paper.lines(name, 14.0, room), vec![]);
+        if !about.is_empty() { small = self.paper.lines(about, 12.0, room) }
+        ((26.0 + name.len() as f32 * 20.0 + small.len() as f32 * 16.0).max(52.0), name, small, control)
+    }
+
+    /// The bar of a slider and its knob, with the middle at `y`.
+    fn track(&mut self, i: usize, part: f32, x: f32, y: f32, field: f32) {
+        let k = self.tone;
+        let (_, down) = self.hit(rect(x, y + self.scroll - 14.0, field, 28.0), Hit::Item(i));
+        let at = x + part.clamp(0.0, 1.0) * (field - KNOB);
+        self.paper.tile(rect(x, y - 5.0, field, 10.0), 5.0, 34.0 + 16.0 * self.lit(Hit::Item(i)));
+        self.paper.fill(rect(x + 2.0, y - 3.0, at - x + KNOB / 2.0, 6.0), 3.0, k.accent, 210.0);
+        self.knob(rect(at, y - 9.0, KNOB, 18.0), if down { 1.5 } else { 0.0 }, [255; 3]);
+    }
+
+    /// The closed list at `r`.
+    fn chosen(&mut self, i: usize, name: &str, r: Rect) {
+        let k = self.tone;
+        self.hit(rect(r.x, r.y + self.scroll, r.w, r.h), Hit::Item(i));
+        self.paper.tile(r, 12.0, 30.0 + 30.0 * self.lit(Hit::Item(i)));
+        self.paper.say(name, r.x + 14.0, r.y + 16.5, 14.0, 400, k.text, r.w - 44.0);
+        self.paper.glyph('\u{E70D}', r.x + r.w - 20.0, r.y + 17.5, 11.0, k.text);
     }
 
     /// Draws one thing on the page and says where the next begins. `top` does not know about scrolling.
@@ -371,12 +423,8 @@ impl Ui {
             }
             Item::Slider(t, v, (from, to), _) => {
                 let y0 = label(self, t);
-                let (_, down) = self.hit(rect(LEFT, top + y0, field, 28.0), Hit::Item(i));
                 let (y, part) = (y + y0 + 14.0, (*v - from) as f32 / (to - from).max(1) as f32);
-                let x = LEFT + part.clamp(0.0, 1.0) * (field - KNOB);
-                self.paper.tile(rect(LEFT, y - 5.0, field, 10.0), 5.0, 34.0 + 16.0 * self.lit(Hit::Item(i)));
-                self.paper.fill(rect(LEFT + 2.0, y - 3.0, x - LEFT + KNOB / 2.0, 6.0), 3.0, k.accent, 210.0);
-                self.knob(rect(x, y - 9.0, KNOB, 18.0), if down { 1.5 } else { 0.0 }, [255; 3]);
+                self.track(i, part, LEFT, y, field);
                 self.paper.say(&v.to_string(), LEFT + field + 16.0, y - 0.5, 15.0, 500, k.text, 60.0);
                 top + y0 + 42.0
             }
@@ -384,22 +432,12 @@ impl Ui {
                 let y0 = label(self, t);
                 let long = names.iter().max_by_key(|n| n.chars().count()).map_or(0.0, |n| self.paper.wide(n, 14.0, 400));
                 let field = (long + 60.0).max(field).min(wide);
-                self.hit(rect(LEFT, top + y0, field, 34.0), Hit::Item(i));
-                let r = rect(LEFT, y + y0, field, 34.0);
-                self.paper.tile(r, 12.0, 30.0 + 30.0 * self.lit(Hit::Item(i)));
-                self.paper.say(names.get(*now).map_or("", |n| n), LEFT + 14.0, r.y + 16.5, 14.0, 400, k.text, field - 50.0);
-                self.paper.glyph('\u{E70D}', LEFT + field - 20.0, r.y + 17.5, 11.0, k.text);
+                self.chosen(i, names.get(*now).map_or("", |n| n), rect(LEFT, y + y0, field, 34.0));
                 top + y0 + 48.0
             }
             Item::Button(t, _) => {
                 let w = (self.paper.wide(t, 14.0, 500) + 36.0).max(120.0);
                 self.button(rect(LEFT, y + 6.0, w, 34.0), t, Hit::Item(i));
-                top + 52.0
-            }
-            Item::Dull(t) => {
-                let w = (self.paper.wide(t, 14.0, 500) + 36.0).max(120.0);
-                self.paper.tile(rect(LEFT, y + 6.0, w, 34.0), 17.0, 14.0);
-                self.paper.say(t, LEFT + 18.0, y + 22.5, 14.0, 500, k.grey, w);
                 top + 52.0
             }
             Item::Link(t, _) => {
@@ -475,6 +513,43 @@ impl Ui {
                     self.paper.say(name, LEFT, y + 50.0, 12.0, 400, k.grey, wide);
                 }
                 top + 72.0
+            }
+            Item::Card(_, _, what) => {
+                let (high, name, small, control) = self.card(item, wide);
+                if y > self.size.1 || y + high < 0.0 {
+                    return top + high;
+                }
+                let (mid, x) = (y + high / 2.0, LEFT + wide - SIDE - control);
+                if matches!(**what, Item::Toggle(..)) { // the whole row, as a switch is small
+                    self.hit(rect(LEFT, top, wide, high), Hit::Item(i));
+                    self.paper.fill(rect(LEFT + 4.0, y + 4.0, wide - 8.0, high - 8.0), 14.0, k.ink, 20.0 * self.lit(Hit::Item(i)));
+                }
+                let mut line = mid - (name.len() as f32 * 20.0 + small.len() as f32 * 16.0) / 2.0;
+                for l in &name {
+                    self.paper.say(l, LEFT + SIDE, line + 9.5, 14.0, 500, k.text, wide);
+                    line += 20.0;
+                }
+                for l in &small {
+                    self.paper.say(l, LEFT + SIDE, line + 8.0, 12.0, 400, k.grey, wide);
+                    line += 16.0;
+                }
+                match &**what {
+                    Item::Toggle(_, on, _) => {
+                        self.paper.say(if *on { "On" } else { "Off" }, x, mid - 0.5, 14.0, 400, k.text, 34.0);
+                        self.switch(i, *on, x + control - 44.0, mid);
+                    }
+                    Item::Slider(unit, v, (from, to), _) => {
+                        self.track(i, (*v - from) as f32 / (to - from).max(1) as f32, x, mid, SHORT);
+                        let shown = match unit.as_str() { "" => v.to_string(), "%" => format!("{v}%"), "s" => format!("{}.{} s", v / 10, v % 10), u => format!("{v} {u}") };
+                        let w = self.paper.wide(&shown, 14.0, 500);
+                        self.paper.say(&shown, x + control - w, mid - 0.5, 14.0, 500, k.text, VALUE);
+                    }
+                    Item::Choice(_, names, now, _) => self.chosen(i, names.get(*now).map_or("", |n| n), rect(x, mid - 17.0, control, 34.0)),
+                    Item::Button(t, _) => self.button(rect(x, mid - 17.0, control, 34.0), t, Hit::Item(i)),
+                    Item::Text(t) => _ = self.paper.say(t, x, mid - 0.5, 14.0, 400, k.grey, control + 1.0),
+                    _ => {}
+                }
+                top + high
             }
             Item::Preview => {
                 // the desktop in small, with a window in the colours in use
@@ -591,7 +666,7 @@ impl Ui {
     fn open_list(&mut self) {
         let Some(l) = &self.list else { return };
         let (i, at) = (l.item, l.at);
-        let (Some(Item::Choice(_, names, now, _)), Some(r)) = (self.items.get(i).cloned(), self.hits.iter().find(|h| h.1 == Hit::Item(i)).map(|h| h.0)) else {
+        let (Some(Item::Choice(_, names, now, _)), Some(r)) = (self.items.get(i).map(|i| i.core().clone()), self.hits.iter().find(|h| h.1 == Hit::Item(i)).map(|h| h.0)) else {
             self.list = None;
             return;
         };
@@ -731,11 +806,11 @@ impl Ui {
         match a {
             Act::Go(id) => self.go(id),
             Act::Open(t) => system::start(&t),
-            Act::Set(Key::Browse) => return Some(Key::Browse),
+            Act::Set(k @ (Key::Browse | Key::Sound(_))) => return Some(k),
             Act::Set(Key::News) => (self.sheet, self.focus) = (Some(Sheet { first: 0, below: 0, since: Instant::now() }), None),
             Act::Set(k) => {
                 self.data.apply(&k, v);
-                if matches!(k, Key::Row(_) | Key::ResetRows | Key::Template(_)) {
+                if matches!(k, Key::Row(_) | Key::ResetRows | Key::Template) {
                     self.colours();
                 }
                 if k == Key::Filter {
@@ -752,7 +827,7 @@ impl Ui {
 
     /// Puts a control in a new position at once; what Windows says about it comes after.
     fn set(&mut self, i: usize, v: i32) -> Option<Key> {
-        let a = match self.items.get_mut(i)? {
+        let a = match self.items.get_mut(i)?.core_mut() {
             Item::Toggle(_, on, a) | Item::Flip(_, _, _, on, a) => {
                 *on = v != 0;
                 self.flip = Some((i, Instant::now()));
@@ -782,9 +857,11 @@ impl Ui {
     }
 
     fn slide(&mut self, i: usize, x: f32) -> Option<Key> {
-        let Some(Item::Slider(_, _, (from, to), _)) = self.items.get(i) else { return None };
-        let field = FIELD.min(self.size.0 - LEFT - 32.0);
-        let v = *from as f32 + (x - LEFT - KNOB / 2.0) / (field - KNOB) * (to - from) as f32;
+        let item = self.items.get(i)?;
+        let Item::Slider(_, _, (from, to), _) = item.core() else { return None };
+        let wide = WIDE.min(self.size.0 - LEFT - 32.0);
+        let (left, field) = if matches!(item, Item::Card(..)) { (LEFT + wide - SIDE - SHORT - VALUE, SHORT) } else { (LEFT, FIELD.min(wide)) };
+        let v = *from as f32 + (x - left - KNOB / 2.0) / (field - KNOB) * (to - from) as f32;
         self.set(i, v.round() as i32)
     }
 
@@ -813,7 +890,7 @@ impl Ui {
             Hit::Side(i) => if let Some(Item::Link(_, a)) = self.side.get(i).cloned() { return self.act(a, 0) },
             Hit::More(i, j) => if let Some(Item::Entry { more, .. }) = self.items.get(i) { let a = more.get(j)?.1.clone(); return self.act(a, 0) },
             Hit::Picture(i, j) => if let Some(Item::Pictures(all)) = self.items.get(i) { let p = all.get(j)?.clone(); return self.act(Act::Set(Key::Picture(p)), 0) },
-            Hit::Item(i) => match self.items.get(i)?.clone() {
+            Hit::Item(i) => match self.items.get(i)?.core().clone() {
                 Item::Toggle(_, on, _) | Item::Flip(_, _, _, on, _) => return self.set(i, !on as i32),
                 Item::Choice(_, names, now, _) => {
                     let fits = ((self.size.1 - TITLE - 16.0) / ROW) as usize;
@@ -857,7 +934,7 @@ impl Ui {
         match msg {
             WM_MOUSEMOVE => {
                 match self.down {
-                    Some(Hit::Item(i)) if matches!(self.items.get(i), Some(Item::Slider(..))) => return self.slide(i, x),
+                    Some(Hit::Item(i)) if matches!(self.items.get(i).map(Item::core), Some(Item::Slider(..))) => return self.slide(i, x),
                     Some(Hit::Bar) => {
                         let top = if self.page.is_some() { TOP } else { 164.0 };
                         if let Some(r) = self.thumb(top, self.size.1) {
@@ -891,7 +968,7 @@ impl Ui {
             }
             _ => { // the button is up
                 let down = self.down.take()?;
-                if let Hit::Item(i) = down && matches!(self.items.get(i), Some(Item::Slider(..))) {
+                if let Hit::Item(i) = down && matches!(self.items.get(i).map(Item::core), Some(Item::Slider(..))) {
                     self.refresh();
                 } else if hit == Some(down) || down == Hit::Pick(usize::MAX) {
                     return self.click(down);
@@ -907,7 +984,7 @@ impl Ui {
             return;
         }
         if let Some(l) = &mut self.list {
-            if let Some(Item::Choice(_, names, ..)) = self.items.get(l.item) {
+            if let Some(Item::Choice(_, names, ..)) = self.items.get(l.item).map(Item::core) {
                 l.first = (l.first as i32 - by.signum() as i32 * 2).clamp(0, names.len().saturating_sub(l.shown) as i32) as usize;
             }
             return;
@@ -951,7 +1028,7 @@ impl Ui {
             return None;
         }
         if let Some(l) = &mut self.list {
-            let most = match self.items.get(l.item) { Some(Item::Choice(_, names, ..)) => names.len() as i32 - 1, _ => 0 };
+            let most = match self.items.get(l.item).map(Item::core) { Some(Item::Choice(_, names, ..)) => names.len() as i32 - 1, _ => 0 };
             match k {
                 VK_ESCAPE | VK_TAB => self.list = None,
                 VK_RETURN | VK_SPACE => { let at = l.at; return self.click(Hit::Pick(at)) }
@@ -976,7 +1053,7 @@ impl Ui {
             VK_RETURN | VK_SPACE if self.focus.is_some_and(|f| f != Hit::Search) => return self.click(self.focus?),
             _ if step != 0 && matches!(self.focus, Some(Hit::Item(_))) && !self.typing => {
                 let Some(Hit::Item(i)) = self.focus else { return None };
-                match self.items.get(i)? {
+                match self.items.get(i)?.core() {
                     Item::Slider(_, v, (a, b), _) => { let v = v + step * ((b - a) / 50).max(1); return self.set(i, v) }
                     Item::Choice(_, names, now, _) => {
                         let to = (*now as i32 + step).clamp(0, names.len() as i32 - 1);
@@ -1048,9 +1125,14 @@ fn with(f: impl FnOnce(&mut Ui) -> Option<Key>) {
         u.dirty();
         left
     }));
+    let owner = || UI.with_borrow(|u| u.as_ref().map(|u| u.hwnd)).unwrap_or_default();
+    if let Some(Key::Sound(w)) = left && let Some(p) = system::choose_sound(owner()) {
+        let c = Config::load();
+        w.choose(p, if w == When::Hover { c.hover_volume } else { c.popup_volume });
+        UI.with_borrow_mut(|u| u.iter_mut().for_each(|u| { u.refresh(); u.dirty() }));
+    }
     if left == Some(Key::Browse) {
-        let owner = UI.with_borrow(|u| u.as_ref().map(|u| u.hwnd)).unwrap_or_default();
-        if let Some(p) = system::choose_picture(owner) {
+        if let Some(p) = system::choose_picture(owner()) {
             UI.with_borrow_mut(|u| u.iter_mut().for_each(|u| {
                 let lock = u.page.is_some_and(|p| p.id == "lockscreen");
                 u.act(Act::Set(if lock { Key::Do(Do::LockPicture(p.clone())) } else { Key::Picture(p.clone()) }), 0);
@@ -1229,7 +1311,7 @@ mod tests {
         let mut u = window(1200, 800);
         update::pretend(Found::Current, Step::Idle);
         u.go("squeegee");
-        assert!(matches!(&u.items[0], Item::Dull(t) if t.contains(update::VERSION)));
+        assert!(matches!(&u.items[0], Item::Card(t, a, _) if t.contains(update::VERSION) && a == "Up to date"));
         still(&mut u);
         assert!(!u.hits.iter().any(|h| h.1 == Hit::Item(0)));
         update::pretend(Found::New(update::example(40)), Step::Idle);
@@ -1301,6 +1383,34 @@ mod tests {
         assert!(named(&u, "Restart now").is_some());
     }
 
+    /// The mouse meets the slider of a card where it is drawn. Nothing is saved: the setting is only looked at.
+    #[test]
+    fn cards_can_be_used() {
+        for w in [1200, 760] {
+            let mut u = window(w, 800);
+            u.go("squeegee-glass");
+            still(&mut u);
+            let i = u.items.iter().position(|i| matches!(i.core(), Item::Slider(..))).unwrap();
+            let r = u.hits.iter().find(|h| h.1 == Hit::Item(i)).unwrap().0;
+            let Item::Slider(_, v, (from, to), a) = u.items[i].core_mut() else { unreachable!() };
+            (*v, *a) = (from.midpoint(*to), Act::Go("squeegee-glass"));
+            let (from, to) = (*from, *to);
+            let now = |u: &Ui| { let Item::Slider(_, v, ..) = u.items[i].core() else { unreachable!() }; *v };
+            u.slide(i, r.x + r.w - 1.0);
+            assert_eq!(now(&u), to);
+            u.slide(i, r.x + 1.0);
+            assert_eq!(now(&u), from);
+            u.go("squeegee");
+            still(&mut u);
+            let named = |u: &Ui, n: &str| u.items.iter().position(|i| matches!(i.core(), Item::Button(t, _) if t == n));
+            let i = named(&u, "Reset").unwrap();
+            u.click(Hit::Item(i));
+            assert!(named(&u, "Cancel") == Some(i) && named(&u, "Yes, reset").is_some()); // two quick clicks do no harm
+            u.click(Hit::Item(i));
+            assert!(named(&u, "Reset") == Some(i) && named(&u, "Yes, reset").is_none());
+        }
+    }
+
     #[test]
     fn keys_search_and_open() {
         let mut u = window(1200, 800);
@@ -1312,7 +1422,7 @@ mod tests {
         assert_eq!(u.page.unwrap().id, "startupapps");
         u.go("squeegee");
         still(&mut u);
-        let i = u.items.iter().position(|i| matches!(i, Item::Choice(..))).unwrap();
+        let i = u.items.iter().position(|i| matches!(i.core(), Item::Choice(..))).unwrap();
         u.click(Hit::Item(i));
         still(&mut u);
         let r = u.hits.iter().find(|h| h.1 == Hit::Pick(0)).unwrap().0;
@@ -1322,7 +1432,7 @@ mod tests {
     }
 
     /// Pictures of some pages, to look at: SHOTS=folder PAGES=display,about. BACK=page puts them over a white document,
-    /// SKY=1 over made-up colours, for the README.
+    /// SKY=1 over made-up colours, for the README. ACROSS and HIGH are the size of the window.
     #[test]
     #[ignore]
     fn pictures() {
@@ -1339,7 +1449,7 @@ mod tests {
         }
         let mut glass = Pane::new(|| {}, (walls, None)).unwrap();
         for id in std::env::var("PAGES").unwrap().split(',') {
-            let mut u = window(1200, 800);
+            let mut u = { let n = |k: &str, or| std::env::var(k).map_or(or, |v| v.parse().unwrap()); window(n("ACROSS", 1200), n("HIGH", 800)) };
             u.colours();
             if std::env::var("LIGHT").is_ok() {
                 *glass::PAINT.lock().unwrap() = [None, None];
@@ -1358,7 +1468,7 @@ mod tests {
                 if s != "page" { u.click(Hit::Item(0)); u.sheet.as_mut().unwrap().since -= std::time::Duration::from_secs(1) }
             }
             if std::env::var("OPEN").is_ok() {
-                let i = u.items.iter().position(|i| matches!(i, Item::Choice(..))).unwrap();
+                let i = u.items.iter().position(|i| matches!(i.core(), Item::Choice(..))).unwrap();
                 u.click(Hit::Item(i));
                 u.list.as_mut().unwrap().since -= std::time::Duration::from_secs(1);
             }

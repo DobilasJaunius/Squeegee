@@ -18,6 +18,8 @@ windows = { version = "0.101.0", features = [
     "Graphics_Capture",
     "Graphics_DirectX_Direct3D11",
     "Media_Control",
+    "Media_MediaProperties",
+    "Media_Transcoding",
     "Networking_Connectivity",
     "Networking_NetworkOperators",
     "Storage_Streams",

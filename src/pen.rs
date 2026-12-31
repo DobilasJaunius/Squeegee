@@ -87,7 +87,7 @@ pub fn go_live(slot: usize, owner: HWND, p: Spot, t: Theme, dark: bool) {
         let screen = win::monitor_at((x + w / 2, y + h / 2)).area;
         let strip = screen.bottom - y.max(screen.top);
         let back = win::wallpaper(screen, 1, strip).crop(x - screen.left, 0, w, h);
-        lens::show_late(slot, ticket, lens::Pill { owner, x, y, rect: p.rect(), radius: p.radius * p.scale, back, scale: p.scale, look: t.look, sigma, shade: t.shade, tone: None, dark, from: None });
+        lens::show_late(slot, ticket, lens::Pill { owner, x, y, rect: p.rect(), radius: p.radius * p.scale, back, scale: p.scale, look: t.look, sigma, shade: t.shade, tone: None, dark, from: None, stays: false });
     });
 }
 

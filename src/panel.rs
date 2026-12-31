@@ -1334,7 +1334,7 @@ mod tests {
         }
         for _ in 0..4 {
             let from = Instant::now();
-            sound::hover(0);
+            sound::play(sound::When::Hover, 0);
             println!("hover sound: {:.1} ms", from.elapsed().as_secs_f32() * 1000.0);
             std::thread::sleep(std::time::Duration::from_millis(300));
         }

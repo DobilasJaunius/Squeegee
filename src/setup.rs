@@ -108,9 +108,9 @@ pub fn quit() {
     }
 }
 
-/// What belongs to us in a folder: settings, pins and the like, and the hover sound somebody has chosen.
+/// What belongs to us in a folder: settings, pins and the like, and the sounds somebody has chosen.
 fn belongings(folder: &Path) -> Vec<PathBuf> {
-    let ours = |n: &str| n == "squeegee.ini" || n == "hover.wav" || n.starts_with("squeegee-") && n.ends_with(".txt");
+    let ours = |n: &str| n == "squeegee.ini" || n == "hover.wav" || n == "popup.wav" || n.starts_with("squeegee-") && n.ends_with(".txt");
     std::fs::read_dir(folder).into_iter().flatten().flatten().map(|f| f.path()).filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(ours)).collect()
 }
 

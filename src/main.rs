@@ -83,6 +83,8 @@ const PEEK: u32 = WM_APP + 5;
 const HOLD: usize = 3; // timer: held long enough to come out of the dock
 const BACK: usize = 4; // timer: the drop is back in the dock
 const LEAVE: usize = 5; // timer: has the mouse left the bar?
+const SHY: usize = 6; // timer: has the mouse left what stays in the corner?
+const ASIDE: f32 = 0.15; // seconds for that to make way
 const RISE: f32 = 1000.0; // spring of the bar growing out of the handle: higher is faster
 const BOUNCE: f32 = 50.0; // and its damping: lower is bouncier
 const GRACE: u128 = 350; // ms it stays without the mouse
@@ -167,6 +169,11 @@ struct App {
     seeds: [Form; 2], // what those two grow out of
     status_pos: (i32, i32),
     parts: Vec<(Part, f32, f32)>,
+    rest: Image, // what stays on the status pill while the bar is away, like `face`
+    rest_w: f32, // 0 if nothing stays
+    rest_dx: i32, // its last part is this far right of where it is on the whole pill
+    shy: bool, // the mouse is at it, so it makes way
+    aside: f32, // 1 to be seen, 0 out of the way
     part: Option<Part>,
     moving: bool,
     hidden: bool, // there is a game or video over the whole screen
@@ -261,8 +268,19 @@ impl App {
             return img;
         }
         let t = ((0.75 - self.away) / 0.55).clamp(0.0, 1.0);
-        let mut content = content.clone();
-        content.mix(&Image::new(img.w, img.h), t * t * (3.0 - 2.0 * t));
+        let (mut content, mut before) = (content.clone(), Image::new(img.w, img.h));
+        if i == 1 && self.rest_w > 0.0 {
+            // what stays moves along with the glass, and the others come in beside it
+            let (whole, at, r) = (content, (self.rest_dx as f32 * self.away).round() as i32, self.form(1).rect);
+            content = before.clone();
+            content.stamp(&whole, at, 0);
+            before.stamp(&self.rest, at - self.rest_dx, 0);
+            for (x, p) in content.px.iter_mut().enumerate() {
+                let x = (x as i32 % img.w) as f32;
+                if x < r.x || x >= r.x + r.w { *p = 0 }
+            }
+        }
+        content.mix(&before, t * t * (3.0 - 2.0 * t));
         img.stamp(&content, 0, 0);
         img
     }
@@ -313,7 +331,7 @@ impl App {
     /// Puts our windows on the screen or takes them off.
     fn sight(&self) {
         let on = !self.hidden && self.away < 1.0;
-        for (h, on) in [(self.dock, on), (self.status, on), (self.edge, !self.hidden && self.auto())] {
+        for (h, on) in [(self.dock, on), (self.status, on || !self.hidden && self.rest_w > 0.0), (self.edge, !self.hidden && self.auto())] {
             unsafe {
                 _ = if !on { ShowWindow(h, SW_HIDE).ok() } else {
                     // above a fullscreen window that is itself always on top
@@ -326,6 +344,10 @@ impl App {
     /// The handle grows into the bar. It goes back again by itself, unless it is meant to stay.
     fn rise(&mut self) {
         self.left = Instant::now();
+        if self.shy {
+            self.shy = false;
+            self.animate();
+        }
         unsafe { _ = if self.auto() { SetTimer(Some(self.dock), LEAVE, 100, None) } else { KillTimer(Some(self.dock), LEAVE).is_ok() as usize } };
         if self.up || self.hidden {
             return;
@@ -376,6 +398,18 @@ impl App {
         if from == 1.0 || self.away == 1.0 {
             self.sight();
             lens::hide(!self.up);
+        }
+    }
+
+    /// The mouse was at what stays in the corner. Is it still?
+    fn come_back(&mut self) {
+        let (mut p, r, far) = (POINT::default(), self.form(1).rect, self.px(24.0));
+        unsafe { _ = GetCursorPos(&mut p) };
+        let (x, y) = ((p.x - self.status_pos.0) as f32 - r.x, (p.y - self.status_pos.1) as f32 - r.y);
+        if !self.shy || x < -far || y < -far || x > r.w + far || y > r.h + far {
+            unsafe { _ = KillTimer(Some(self.dock), SHY) };
+            self.shy = false;
+            self.animate();
         }
     }
 
@@ -517,12 +551,15 @@ impl App {
         self.dock_out = Surface::new(dock_w, h);
         self.dock_pos = (dx, y);
         let handle = self.layout_handle();
-        self.seeds = [self.seed(dx, dock_w, h, true), self.seed(sx, status_w, h, false)];
+        let whole = self.pill_rect(status_w);
+        let rest = Form { rect: Rect { x: whole.x + whole.w - self.rest_w, w: self.rest_w, ..whole }, scale: s, look, shade: 0.0, tone: [0.0; 3], seen: 1.0 };
+        self.seeds = [self.seed(dx, dock_w, h, true), if self.rest_w > 0.0 { rest } else { self.seed(sx, status_w, h, false) }];
         self.slide_to(self.away);
         self.items[0].icon = self.start_icon();
         self.label = None;
         let pill = |i: usize, owner: HWND, x, w, back| lens::Pill { owner: owner.0 as isize, x, y, rect: self.pill_rect(w), radius: PILL * s / 2.0, back, scale: s,
-            look, sigma: lens::sigma(look.frost * s / 2.0), shade: 0.0, tone: None, dark: false, from: self.auto().then_some(self.seeds[i]) };
+            look, sigma: lens::sigma(look.frost * s / 2.0), shade: 0.0, tone: None, dark: false, from: self.auto().then_some(self.seeds[i]),
+            stays: i == 1 && self.rest_w > 0.0 && !self.hidden };
         let pills = if self.config.live == 1 { [Some(pill(0, self.dock, dx, dock_w, dock_back)), Some(pill(1, self.status, sx, status_w, back)), handle] } else { [None, None, None] };
         lens::show(self.dock, pills, self.hidden || (self.away == 1.0 && !self.up));
         self.fade_ink();
@@ -562,7 +599,7 @@ impl App {
         self.edge_out = Surface::new(self.handle_catch.w, h);
         self.draw_handle();
         (shown && self.auto() && !self.hidden).then(|| lens::Pill { owner: self.edge.0 as isize, x: area.left + x, y: area.bottom - h, rect, radius: rect.h / 2.0,
-            back, scale: s, look, sigma: lens::sigma(look.frost * s / 2.0), shade: fill, tone: Some(rgb), dark: false, from: None })
+            back, scale: s, look, sigma: lens::sigma(look.frost * s / 2.0), shade: fill, tone: Some(rgb), dark: false, from: None, stays: false })
     }
 
     fn draw_handle(&mut self) {
@@ -595,7 +632,10 @@ impl App {
             popup::configure(&self.config);
         }
         if win::SIDE.get().is_none() && self.config.hover > 0 && (old.hover, old.hover_volume) != (self.config.hover, self.config.hover_volume) {
-            sound::hover(self.config.hover_volume); // so you hear what you picked
+            sound::play(sound::When::Hover, self.config.hover_volume); // so you hear what you picked
+        }
+        if win::SIDE.get().is_none() && self.config.popup_sound == 1 && (old.popup_sound, old.popup_volume) != (1, self.config.popup_volume) {
+            sound::play(sound::When::Popup, self.config.popup_volume);
         }
         if old.autohide != self.config.autohide {
             self.claim_taskbar();
@@ -610,6 +650,7 @@ impl App {
             self.layout();
             self.draw_dock();
             self.draw_status();
+            self.sight(); // something may stay in the corner now, or nothing any more
         }
     }
 
@@ -659,18 +700,18 @@ impl App {
         self.dock_out.present(self.dock, &img, self.dock_pos.0, self.dock_pos.1);
     }
 
-    /// Text and glyphs of the status pill as (mask, x, y offset from the middle).
-    fn status_content(&self) -> (Vec<(Image, f32, f32, On)>, Vec<(Part, f32, f32)>, f32) {
+    /// Text and glyphs of the status pill as (mask, x, y offset from the middle), or only of what stays while the bar is away.
+    fn status_content(&self, rest: bool) -> (Vec<(Image, f32, f32, On)>, Vec<(Part, f32, f32)>, f32) {
         let s = self.scale;
         let (mut out, mut parts) = (vec![], vec![]);
-        let mut x = 10.0 * s;
+        let mut x = if rest { 5.0 } else { 10.0 } * s;
         let glyph = |c: char, px: f32| win::text(&c.to_string(), GLYPHS, px * s, 400);
         let mut put = |m: Image, x: &mut f32, on: On| {
             let w = m.w as f32;
             out.push((m, *x, 0.0, on));
             *x += w;
         };
-        if win::SIDE.get().is_none() { // programs hand their icons to the first bar only
+        if win::SIDE.get().is_none() && !rest { // programs hand their icons to the first bar only
             let from = x;
             x += 9.0 * s;
             put(glyph('\u{E70E}', 12.0), &mut x, On::Icon);
@@ -682,7 +723,9 @@ impl App {
         if let Some((c, percent)) = self.info.battery {
             groups.push((Part::Battery, vec![glyph(c, 18.0), win::text(&format!("{percent}%"), FONT, 13.0 * s, 500)]));
         }
-        for (part, marks) in groups {
+        let c = &self.config;
+        let stays = |p: Part| match p { Part::Network => c.stay_network, Part::Sound => c.stay_sound, Part::Battery => c.stay_battery, Part::Clock => c.stay_clock, _ => 0 } == 1;
+        for (part, marks) in groups.into_iter().filter(|g| !rest || stays(g.0)) {
             let from = x;
             x += 7.0 * s;
             for (i, m) in marks.into_iter().enumerate() {
@@ -693,6 +736,9 @@ impl App {
             parts.push((part, from, x));
         }
 
+        if rest && !stays(Part::Clock) {
+            return (out, parts, x + 5.0 * s);
+        }
         let from = x;
         x += 10.0 * s;
         let time = win::text(&self.info.time, FONT, 15.0 * s, 600);
@@ -703,6 +749,9 @@ impl App {
         out.push((date, dx, 8.5 * s, On::Text));
         x += w + 12.0 * s;
         parts.push((Part::Clock, from, x));
+        if rest {
+            return (out, parts, x + 4.0 * s);
+        }
 
         // a thin line at the very end, like the show desktop button of Windows
         let from = x;
@@ -716,21 +765,38 @@ impl App {
     }
 
     fn layout_status(&mut self) -> i32 {
-        let (_, parts, w) = self.status_content();
+        let (_, parts, w) = self.status_content(false);
         self.parts = parts;
+        let (_, stay, rest_w) = self.status_content(true);
+        self.rest_w = if self.auto() && !stay.is_empty() { rest_w.ceil() } else { 0.0 };
+        self.rest_dx = self.rest_shift(&stay).map_or(0, |d| (w.ceil() - self.rest_w + d).round() as i32);
         w.ceil() as i32
+    }
+
+    /// How much further right its last part is on the small pill than on the whole one, both measured from their left ends.
+    fn rest_shift(&self, stay: &[(Part, f32, f32)]) -> Option<f32> {
+        let last = stay.last()?;
+        Some(last.1 - self.parts.iter().find(|p| p.0 == last.0)?.1)
     }
 
     fn draw_status(&mut self) {
         let s = self.scale;
         let mut img = Image::new(self.status_glass.w, self.status_glass.h);
+        self.rest = img.clone();
         let (pad, top) = ((PAD * s).floor(), (HEAD * s).floor());
         let ink = self.ink(1);
         if let Some((_, a, b)) = self.part.and_then(|p| self.parts.iter().find(|q| q.0 == p)) {
             img.fill(Rect { x: pad + a, y: top + 8.0 * s, w: b - a, h: (PILL - 16.0) * s }, 99.0 * s, [ink[0], ink[1], ink[2], 38]);
         }
-        for (m, x, dy, on) in self.status_content().0 {
-            img.readable(&m, (pad + x) as i32, (top + PILL * s / 2.0 + dy - m.h as f32 / 2.0) as i32, ink, paint(ink, on), s);
+        let put = |img: &mut Image, marks: Vec<(Image, f32, f32, On)>, left: f32, by: i32| for (m, x, dy, on) in marks {
+            img.readable(&m, (left + x) as i32 + by, (top + PILL * s / 2.0 + dy - m.h as f32 / 2.0) as i32, ink, paint(ink, on), s);
+        };
+        put(&mut img, self.status_content(false).0, pad, 0);
+        if self.rest_w > 0.0 {
+            let (marks, stay, _) = self.status_content(true);
+            let mut rest = std::mem::take(&mut self.rest);
+            put(&mut rest, marks, pad - self.rest_shift(&stay).unwrap_or(0.0), self.rest_dx); // on the same pixels as on the whole pill, but for `rest_dx`
+            self.rest = rest;
         }
         self.face = img;
         self.show_status();
@@ -739,6 +805,10 @@ impl App {
     fn show_status(&mut self) {
         let mut img = self.on_glass(1, &self.face);
         if img.px.len() != self.face.px.len() { img = self.base(1) } // it has just got another size and is drawn anew right after this
+        if self.aside < 1.0 {
+            let none = Image::new(img.w, img.h);
+            img.mix(&none, self.aside); // clicks go through where nothing is left
+        }
         self.status_out.present(self.status, &img, self.status_pos.0, self.status_pos.1);
     }
 
@@ -858,6 +928,13 @@ impl App {
             }
         }
         self.slide(dt);
+        let goal = !self.shy as u8 as f32;
+        if self.aside != goal {
+            self.aside += (goal - self.aside).clamp(-dt / ASIDE, dt / ASIDE);
+            self.moving |= self.aside != goal;
+            lens::fade(lens::STATUS, (self.aside * 255.0) as u8);
+            self.show_status();
+        }
         let old = self.shade;
         for i in 0..2 {
             let left = self.wanted(i) - self.shade[i];
@@ -1039,7 +1116,16 @@ impl App {
             if msg == WM_MOUSEMOVE { self.rise() }
             return None;
         }
+        if !dock && self.away == 1.0 && !self.up && (WM_MOUSEFIRST..=WM_MOUSELAST).contains(&msg) {
+            if msg == WM_MOUSEMOVE && !self.shy {
+                self.shy = true;
+                unsafe { SetTimer(Some(self.dock), SHY, 100, None) };
+                self.animate();
+            }
+            return None;
+        }
         match msg {
+            WM_TIMER if wp.0 == SHY => self.come_back(),
             WM_TIMER if wp.0 == HOLD => self.take_out(),
             WM_TIMER if wp.0 == BACK => {
                 unsafe { _ = KillTimer(Some(self.dock), BACK) };
@@ -1084,7 +1170,7 @@ impl App {
                         self.hot = hot;
                         self.show_windows();
                         if hot.is_some() && self.config.hover > 0 {
-                            sound::hover(self.config.hover_volume);
+                            sound::play(sound::When::Hover, self.config.hover_volume);
                         }
                         if hot.is_some() && self.config.droplet == 1 {
                             droplet::warm();
@@ -1097,7 +1183,7 @@ impl App {
                     if part != self.part {
                         self.part = part;
                         if part.is_some() && self.config.hover > 1 {
-                            sound::hover(self.config.hover_volume);
+                            sound::play(sound::When::Hover, self.config.hover_volume);
                         }
                         self.draw_status();
                     }
@@ -1411,7 +1497,7 @@ fn bar(preview: bool) {
             wall: Image::default(), wall_stamp: None, pins_stamp: None, items: vec![], known: vec![], active: HWND::default(),
             hot: None, pressed: false, press: None, guest: false, out: None, label: None, dock_glass: Image::default(), dock_out: Surface::new(1, 1), dock_pos: (0, 0),
             slot: 1.0, bright: [false; 2], shade: [0.0; 2], info: win::status(), status_glass: Image::default(), status_out: Surface::new(1, 1), face: Image::default(), backs: Default::default(), seeds: Default::default(),
-            status_pos: (0, 0), parts: vec![], part: None, moving: false, hidden: false, up: true, away: 0.0, pace: 0.0, left: Instant::now(), waits: [false; 2], menu: false, last: Instant::now(),
+            status_pos: (0, 0), parts: vec![], rest: Image::default(), rest_w: 0.0, rest_dx: 0, shy: false, aside: 1.0, part: None, moving: false, hidden: false, up: true, away: 0.0, pace: 0.0, left: Instant::now(), waits: [false; 2], menu: false, last: Instant::now(),
         };
         app.reload();
         app.claim_taskbar();

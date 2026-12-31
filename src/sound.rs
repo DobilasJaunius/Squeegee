@@ -1,14 +1,18 @@
-//! Where sound comes out, how loud each app is, and our own hover sound.
+//! Where sound comes out, how loud each app is, and the sounds of our own.
 use crate::win;
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
+use windows::Media::{MediaProperties::{AudioEncodingQuality, MediaEncodingProfile}, Transcoding::MediaTranscoder};
+use windows::Storage::Streams::{IRandomAccessStream, InMemoryRandomAccessStream};
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
 use windows::Win32::Foundation::S_OK;
 use windows::Win32::Media::Audio::*;
 use windows::Win32::System::Com::{StructuredStorage::PropVariantToStringAlloc, *};
+use windows::Win32::System::WinRT::{CreateRandomAccessStreamOnFile, CreateStreamOverRandomAccessStream};
 use windows::core::{GUID, HRESULT, HSTRING, IUnknown, Interface, PCWSTR, PSTR, Result};
 
 pub struct Output {
@@ -114,36 +118,113 @@ impl Voice {
     }
 }
 
-/// Plays hover.wav from next to the exe, or else the sound we bring, without waiting for it. Every sound plays to its end, also when the pointer
+/// When one of our sounds is heard.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum When { Hover, Popup }
+
+impl When {
+    /// Where somebody's own sound is, next to the exe.
+    fn file(self) -> PathBuf {
+        std::env::current_exe().unwrap_or_default().with_file_name(match self { When::Hover => "hover.wav", When::Popup => "popup.wav" })
+    }
+
+    pub fn own(self) -> bool {
+        self.file().exists()
+    }
+
+    pub fn forget(self) {
+        _ = std::fs::remove_file(self.file());
+        TOLD.lock().unwrap()[self as usize] = "";
+    }
+
+    /// What there is to say about the file that was chosen last.
+    pub fn told(self) -> &'static str {
+        TOLD.lock().unwrap()[self as usize]
+    }
+
+    /// Takes a file somebody has chosen as the sound, on a thread of its own, and lets it be heard.
+    pub fn choose(self, path: String, volume: i32) {
+        TOLD.lock().unwrap()[self as usize] = "One moment";
+        std::thread::spawn(move || {
+            unsafe { _ = CoInitializeEx(None, COINIT_MULTITHREADED) };
+            // written beside it first, so the bar never reads half a sound
+            let new = self.file().with_extension("new");
+            let told = match shorten(&path) {
+                None => "Windows cannot read a sound in that file.",
+                Some(b) if std::fs::write(&new, &b).and_then(|_| std::fs::rename(&new, self.file())).is_err() => "That sound could not be saved.",
+                _ => { play(self, volume); "" }
+            };
+            TOLD.lock().unwrap()[self as usize] = told;
+            crate::panel::poke();
+        });
+    }
+}
+
+static TOLD: Mutex<[&str; 2]> = Mutex::new([""; 2]);
+const LONGEST: u32 = 10; // seconds
+
+/// The beginning of a sound file of any kind as a 16-bit WAV.
+fn shorten(path: &str) -> Option<Vec<u8>> {
+    let fits = |b: &[u8], most: u32| read_wav(b, 1.0).is_some_and(|(f, d)| f[..2] == [1, 0] && f[14..16] == [16, 0] && !d.is_empty()
+        && d.len() as u64 <= most as u64 * u32::from_le_bytes([f[8], f[9], f[10], f[11]]) as u64);
+    if std::fs::metadata(path).ok()?.len() < 4 << 20 && let Ok(b) = std::fs::read(path) && fits(&b, LONGEST) {
+        return Some(b);
+    }
+    // an end behind the end of the sound may be refused
+    [true, false].into_iter().find_map(|cut| convert(path, cut).ok()).filter(|b| fits(b, LONGEST + 1))
+}
+
+/// Windows turns whatever it can play into a WAV. Nothing of it is loaded unless this is called.
+fn convert(path: &str, cut: bool) -> Result<Vec<u8>> {
+    unsafe {
+        let from: IRandomAccessStream = CreateRandomAccessStreamOnFile(&HSTRING::from(path), 0)?;
+        let to = InMemoryRandomAccessStream::new()?;
+        let t = MediaTranscoder::new()?;
+        if cut { t.SetTrimStopTime(Duration::from_secs(LONGEST as u64).try_into().unwrap_or_default())? }
+        let ready = t.PrepareStreamTranscodeAsync(&from, &to, &MediaEncodingProfile::CreateWav(AudioEncodingQuality::High)?)?.join()?;
+        if !ready.CanTranscode()? { return Err(windows::Win32::Foundation::E_FAIL.into()) }
+        ready.TranscodeAsync()?.join()?;
+        let s: IStream = CreateStreamOverRandomAccessStream(&to)?;
+        s.Seek(0, STREAM_SEEK_SET, None)?;
+        let mut b = vec![0u8; to.Size()? as usize];
+        let mut got = 0;
+        s.Read(b.as_mut_ptr() as _, b.len() as u32, Some(&mut got)).ok()?;
+        b.truncate(got as usize);
+        Ok(b)
+    }
+}
+
+/// Plays somebody's own sound, or else the one we bring, without waiting for it. Every sound plays to its end, also when the pointer
 /// has left or the next one has started.
-pub fn hover(volume: i32) {
-    static JOBS: OnceLock<Sender<i32>> = OnceLock::new();
+pub fn play(when: When, volume: i32) {
+    static JOBS: OnceLock<Sender<(When, i32)>> = OnceLock::new();
     let jobs = JOBS.get_or_init(|| {
         let (tx, rx) = channel();
         std::thread::spawn(move || player(rx));
         tx
     });
-    _ = jobs.send(volume);
+    _ = jobs.send((when, volume));
 }
 
-fn player(jobs: Receiver<i32>) {
-    let mut now = None::<(i32, Player)>;
+fn player(jobs: Receiver<(When, i32)>) {
+    let mut all: [Option<((i32, Option<SystemTime>), Player)>; 2] = [None, None]; // by `When`, with the volume and the age of the file
     loop {
         // An open stream keeps a laptop awake, so it goes away a while after the last sound.
-        let job = if now.is_some() { jobs.recv_timeout(Duration::from_secs(5)) } else { jobs.recv().map_err(|_| RecvTimeoutError::Disconnected) };
+        let job = if all.iter().any(|n| n.is_some()) { jobs.recv_timeout(Duration::from_secs(5)) } else { jobs.recv().map_err(|_| RecvTimeoutError::Disconnected) };
         match job {
-            Ok(volume) => {
-                if now.as_ref().is_none_or(|n| n.0 != volume) {
+            Ok((when, volume)) => {
+                let (now, file) = (&mut all[when as usize], when.file());
+                let key = (volume, std::fs::metadata(&file).and_then(|m| m.modified()).ok());
+                if now.as_ref().is_none_or(|n| n.0 != key) {
                     drop(now.take()); // closes the old one first
-                    let file = std::env::current_exe().unwrap_or_default().with_file_name("hover.wav");
                     let k = (volume as f32 / 100.0).powi(2); // ears hear loudness this way
-                    now = Player::new(&std::fs::read(file).unwrap_or(include_bytes!("../app/hover.wav").into()), k).map(|p| (volume, p));
+                    *now = Player::new(&std::fs::read(file).unwrap_or(include_bytes!("../app/hover.wav").into()), k).map(|p| (key, p));
                 }
-                if let Some((_, p)) = &mut now {
+                if let Some((_, p)) = now {
                     p.play();
                 }
             }
-            Err(RecvTimeoutError::Timeout) => now = None,
+            Err(RecvTimeoutError::Timeout) => all.iter_mut().for_each(|n| if n.as_ref().is_some_and(|n| n.1.busy() == 0) { *n = None }), // a long one may still be playing
             Err(_) => return,
         }
     }
@@ -162,6 +243,11 @@ impl Player {
     fn new(wav: &[u8], k: f32) -> Option<Player> {
         let (format, data) = read_wav(wav, k)?;
         Some(Player { format, data, voices: vec![] })
+    }
+
+    /// How many are being heard.
+    fn busy(&self) -> usize {
+        self.voices.iter().filter(|v| unsafe { std::ptr::read_volatile(&raw const v.1.dwFlags) } & WHDR_DONE == 0).count()
     }
 
     fn play(&mut self) {
@@ -257,19 +343,44 @@ mod tests {
         assert!(read_wav(b"not a sound", 0.5).is_none());
     }
 
+    /// Any kind of file becomes a short WAV. Needs what Windows plays media with, which some editions do not have.
+    #[test]
+    #[ignore]
+    fn other_kinds_of_files_are_converted() {
+        unsafe { _ = CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let at = |n: &str| std::env::temp_dir().join(format!("squeegee-sound-{}-{n}", std::process::id()));
+        let long = |b: &[u8]| { let (f, d) = read_wav(b, 1.0).unwrap(); d.len() as f32 / u32::from_le_bytes([f[8], f[9], f[10], f[11]]) as f32 };
+        let tone = |secs: usize| wav(&(0..44100 * secs).map(|i| ((i as f32 * 0.06).sin() * 9000.0) as i16).collect::<Vec<_>>());
+        for (secs, want) in [(2, 2.0), (30, 10.0)] {
+            std::fs::write(at("a.wav"), tone(secs)).unwrap();
+            assert!((long(&shorten(at("a.wav").to_str().unwrap()).unwrap()) - want).abs() < 0.3);
+            std::fs::write(at("b.mp3"), "").unwrap();
+            unsafe { // an MP3 of it
+                let from: IRandomAccessStream = CreateRandomAccessStreamOnFile(&HSTRING::from(at("a.wav").as_os_str()), 0).unwrap();
+                let to: IRandomAccessStream = CreateRandomAccessStreamOnFile(&HSTRING::from(at("b.mp3").as_os_str()), 1).unwrap();
+                MediaTranscoder::new().unwrap().PrepareStreamTranscodeAsync(&from, &to, &MediaEncodingProfile::CreateMp3(AudioEncodingQuality::Medium).unwrap()).unwrap().join().unwrap().TranscodeAsync().unwrap().join().unwrap();
+            }
+            let b = shorten(at("b.mp3").to_str().unwrap()).unwrap();
+            println!("{secs} s of MP3 became {} s", long(&b));
+            assert!((long(&b) - want).abs() < 0.3);
+        }
+        std::fs::write(at("a.wav"), "no sound at all").unwrap();
+        assert!(shorten(at("a.wav").to_str().unwrap()).is_none() && shorten("Z:\\not there.mp3").is_none());
+        _ = (std::fs::remove_file(at("a.wav")), std::fs::remove_file(at("b.mp3")));
+    }
+
     /// Needs speakers, but is silent.
     #[test]
     #[ignore]
     fn sounds_overlap_and_streams_are_used_again() {
-        let busy = |p: &Player| p.voices.iter().filter(|v| unsafe { std::ptr::read_volatile(&raw const v.1.dwFlags) } & WHDR_DONE == 0).count();
         let mut p = Player::new(&wav(&[0; 22050]), 1.0).unwrap(); // half a second
         for _ in 0..3 {
             p.play();
         }
-        assert_eq!((p.voices.len(), busy(&p)), (3, 3)); // none was cut off
+        assert_eq!((p.voices.len(), p.busy()), (3, 3)); // none was cut off
         std::thread::sleep(Duration::from_millis(1200));
-        assert_eq!(busy(&p), 0); // all came to their end
+        assert_eq!(p.busy(), 0); // all came to their end
         p.play();
-        assert_eq!((p.voices.len(), busy(&p)), (3, 1));
+        assert_eq!((p.voices.len(), p.busy()), (3, 1));
     }
 }

@@ -1,10 +1,11 @@
 //! What is in the settings window: the categories and pages of Windows 10 in their old order, and what each page shows.
 //! The plain values are in lines.rs, and the pages that Windows 11 hides in its own settings in more.rs.
 use crate::bluetooth::{self, Doing};
-use crate::config::{Config, ROWS};
+use crate::config::{Config, ROWS, SWITCH};
 use crate::field::Field;
 use crate::lines::Line;
 use crate::more::{Do, More};
+use crate::sound::When;
 use crate::system::{self as sys, reg};
 use crate::update::{self, Found};
 use crate::{CONFIG_CHANGED, dates, quick, sound, win};
@@ -145,13 +146,16 @@ pub const ALL: [Category; 14] = [
         page("developers", "For developers", '\u{EC7A}', "developer mode"),
         page("windowsinsider", "Windows Insider Program", '\u{F1AD}', "beta preview"),
     ] },
-    Category { name: "Squeegee", about: "Dock, glass, colors, sounds", glyph: '\u{E80A}', pages: &[
-        page("squeegee", "Glass", '\u{E80A}', "blur bending tint dock quality update version changelog"),
-        page("squeegee-colors", "Colors", '\u{E790}', "text icons sliders purple"),
-        page("squeegee-panels", "Panels and pop-ups", '\u{E8FD}', "blur shade shadow volume sound brightness popup"),
-        page("squeegee-widgets", "Widgets", '\u{ECAA}', "desktop clock calendar music memory processor template"),
-        page("squeegee-handle", "Handle", '\u{E76F}', "small oval pill bottom edge transparency width height color"),
-        page("squeegee-behavior", "Behavior", '\u{E9F5}', "auto hide autohide size zoom animation droplet windows key right-click menus file explorer task manager sound hover"),
+    Category { name: "Squeegee", about: "Dock, glass, colors, widgets", glyph: '\u{E80A}', pages: &[
+        // the settings on them are found as well, see `search`
+        page("squeegee", "General", '\u{E713}', "update version changelog reset default autostart startup"),
+        page("squeegee-dock", "Dock", '\u{E90E}', "taskbar status pill auto autohide animation droplet own mp3 wav clock corner always"),
+        page("squeegee-handle", "Small handle", '\u{E76F}', "oval pill bottom edge"),
+        page("squeegee-glass", "Glass", '\u{E80A}', "blur shade darkness quality performance"),
+        page("squeegee-colors", "Colors", '\u{E790}', "tint purple white black"),
+        page("squeegee-popups", "Pop-ups", '\u{E767}', "popup volume own mp3 wav"),
+        page("squeegee-widgets", "Widgets", '\u{ECAA}', "desktop memory processor template"),
+        page("squeegee-files", "Files and Task Manager", '\u{EC50}', "explorer list pictures zoom cpu"),
     ] },
 ];
 
@@ -171,10 +175,13 @@ fn related(id: &str) -> &'static [(&'static str, &'static str)] {
         "network-status" | "network-wifi" | "network-airplanemode" => &[("Change adapter options", "ncpa.cpl"), ("Manage known networks", "ms-settings:network-wifisettings"), ("Data usage", "ms-settings:datausage"), ("Advanced network settings", "ms-settings:network-advancedsettings")],
         "personalization-background" => &[("Solid color or slideshow", "ms-settings:personalization-background"), ("Colors", "colors")],
         "colors" => &[("Accent color", "ms-settings:colors"), ("Colors of Squeegee", "squeegee-colors")],
-        "squeegee-widgets" => &[("Blur, shade and pop-ups", "squeegee-panels"), ("Colors", "squeegee-colors")],
-        "squeegee-panels" => &[("Colors", "squeegee-colors"), ("Widgets on the desktop", "squeegee-widgets")],
-        "squeegee-handle" => &[("When the dock is away", "squeegee-behavior")],
-        "squeegee-behavior" => &[("Look of the small handle", "squeegee-handle")],
+        "squeegee" => &[("Sound and brightness pop-ups", "squeegee-popups")],
+        "squeegee-dock" => &[("Small handle", "squeegee-handle"), ("Blur of the dock", "squeegee-glass")],
+        "squeegee-handle" => &[("When the dock hides", "squeegee-dock")],
+        "squeegee-glass" => &[("Colors", "squeegee-colors"), ("Glass of the small handle", "squeegee-handle")],
+        "squeegee-colors" => &[("Color of the small handle", "squeegee-handle"), ("Colors of Windows", "colors")],
+        "squeegee-popups" | "squeegee-widgets" => &[("Blur and shade", "squeegee-glass"), ("Colors", "squeegee-colors")],
+        "squeegee-files" => &[("Use those of Windows instead", "squeegee")],
         "appsfeatures" => &[("Store apps", "ms-settings:appsfeatures"), ("Programs and Features", "appwiz.cpl"), ("Startup apps", "startupapps")],
         "startupapps" => &[("Startup of Store apps", "ms-settings:startupapps"), ("Task Manager", "taskmgr.exe")],
         "dateandtime" => &[("Change date and time zone", "ms-settings:dateandtime"), ("Region formats", "regionformatting")],
@@ -241,7 +248,7 @@ pub fn search(query: &str) -> Vec<(&'static Category, &'static Page)> {
     static KEEP: [Category; 14] = ALL;
     let mut hits = vec![];
     for (c, p) in KEEP.iter().flat_map(|c| c.pages.iter().map(move |p| (c, p))) {
-        let (name, more) = (p.name.to_lowercase(), format!("{} {}", p.words, c.name.to_lowercase()));
+        let (name, more) = (p.name.to_lowercase(), format!("{} {} {}", p.words, c.name, labels(p.id)).to_lowercase());
         let starts = |text: &str, w: &str| text.split([' ', '-']).any(|t| t.starts_with(w));
         if q.split_whitespace().all(|w| starts(&name, w) || starts(&more, w)) {
             hits.push((!name.starts_with(&q), !q.split_whitespace().all(|w| starts(&name, w)), c, p));
@@ -272,7 +279,8 @@ pub enum Key {
     App(usize), Remove(usize), Startup(usize),
     GameMode, Animations,
     Check, News, // of versions
-    Row(usize), ResetRows, Views, WithWindows, Template(usize),
+    Sound(When), Usual(When), // to choose a file, or go back to ours
+    Row(usize), ResetRows, Views, WithWindows, Template,
     Filter,
     Line(&'static Line), Do(Do),
     Fold(String, String), // a row to fold out, and what its text box begins with
@@ -286,7 +294,6 @@ pub enum Item {
     Slider(String, i32, (i32, i32), Act), // from, to
     Choice(String, Vec<String>, usize, Act),
     Button(String, Act),
-    Dull(String), // a button that has nothing to do now
     Link(String, Act),
     Fact(String, String),
     Bar(String, String, f32, Act),
@@ -298,6 +305,15 @@ pub enum Item {
     Input(String, bool, Act), // hint, secret
     Image(String, f32, f32), // a picture in this size
     Font(String), // a font, shown in itself
+    /// Name, small text, and a control at the right that has no name of its own; a slider has its unit there.
+    /// Those that follow each other share a piece of glass.
+    Card(String, String, Box<Item>),
+}
+
+impl Item {
+    /// The control, also if it is on a card.
+    pub fn core(&self) -> &Item { if let Card(_, _, i) = self { i } else { self } }
+    pub fn core_mut(&mut self) -> &mut Item { if let Card(_, _, i) = self { i } else { self } }
 }
 use Item::*;
 
@@ -525,7 +541,7 @@ impl Data {
             "gaming-gamemode" => vec![text("Holds back other work of the PC while a game runs."), toggle("Game Mode", reg::number(GAME.0, GAME.1) != Some(0), Key::GameMode)],
             "easeofaccess-display" => vec![head("Simplify and personalize Windows"), toggle("Show animations in Windows", sys::animations(), Key::Animations),
                 toggle("Show transparency in Windows", sys::theme("EnableTransparency"), Key::Theme("EnableTransparency"))],
-            id if id.starts_with("squeegee") => rows(id),
+            id if id.starts_with("squeegee") => rows(id, &self.picked),
             id => self.more.items(id, &self.picked, &self.input.text),
         }
     }
@@ -729,12 +745,16 @@ impl Data {
             }
             Key::Check => update::check(true),
             Key::News => {} // the window shows them
+            Key::Sound(_) => {} // the window asks for a file
+            Key::Usual(w) => w.forget(),
             Key::Views => crate::files::forget_views(),
-            Key::ResetRows => store(&Config::default()),
-            Key::Template(i) => {
+            Key::ResetRows => {
+                store(&Config::default());
+                self.picked.clear();
+            }
+            Key::Template => if let Some(t) = at.checked_sub(1).and_then(|i| crate::widgets::TEMPLATES.get(i)) { // the first is "Your own"
                 let mut c = Config::load();
-                c.widgets = 1;
-                for (key, v) in crate::widgets::TEMPLATES[*i].1 {
+                for (key, v) in t.1 {
                     if let Some(r) = ROWS.iter().find(|r| r.key == *key) { *(r.field)(&mut c) = *v }
                 }
                 store(&c);
@@ -795,48 +815,112 @@ fn order(r: &crate::config::Row) -> Vec<i32> {
     all
 }
 
-/// Settings of Squeegee itself, from the list in config.rs.
-fn rows(id: &str) -> Vec<Item> {
-    let keys: &[&str] = match id {
-        "squeegee" => &["live", "frost", "bend", "tint"],
-        "squeegee-colors" => &["text", "accent", "hue", "glow"],
-        "squeegee-handle" => &["handle", "handle_width", "handle_height", "handle_gap", "handle_clear", "handle_hue", "handle_fill", "handle_blur", "handle_bend"],
-        "squeegee-panels" => &["panel_live", "panel_blur", "panel_shade", "icon_shadow", "popups", "popup_place", "popup_time", "window_blur", "window_shade"],
-        "squeegee-widgets" => &["widgets", "widget_layout", "widget_back", "widget_size", "clock", "load", "hogs", "calendar", "music", "drives"],
-        _ => &["autohide", "size", "zoom", "droplet", "winkey", "previews", "tabs", "menus", "folders", "grid", "view_zoom", "tasks", "cores", "hover", "hover_volume"],
-    };
+/// Where every setting of Squeegee is: page, then its groups with a heading, a line about them, and the settings.
+type Group = (&'static str, &'static str, &'static [&'static str]);
+const PLACES: [(&str, &[Group]); 8] = [
+    ("squeegee", &[("Use Squeegee for", "What is off is left to Windows.", &["winkey", "folders", "tasks", "menus", "tabs"])]),
+    ("squeegee-dock", &[("Size", "", &["size", "zoom"]), ("Hiding", "", &["autohide"]), ("Always on the right", "What stays in the corner while the dock is hidden. It makes way when the mouse comes to it.", &["stay_clock", "stay_battery", "stay_network", "stay_sound"]), ("App icons", "", &["previews", "droplet", "hover", "hover_volume"])]),
+    ("squeegee-handle", &[("", "", &["handle"]), ("Size and place", "", &["handle_width", "handle_height", "handle_gap"]),
+        ("Look", "", &["handle_hue", "handle_fill", "handle_clear", "handle_blur", "handle_bend"])]),
+    ("squeegee-glass", &[("Blur", "More of it hides more of what is behind the glass.", &["frost", "panel_blur", "window_blur"]),
+        ("Shade", "More of it makes text easier to read.", &["panel_shade", "window_shade", "icon_shadow"]),
+        ("What shows through", "", &["live", "panel_live", "bend"])]),
+    ("squeegee-colors", &[("Text and icons", "Everywhere in Squeegee.", &["text", "accent"]), ("Glass", "Everywhere but the small handle, which has its own.", &["hue", "glow", "tint"])]),
+    ("squeegee-popups", &[("", "", &["popups"]), ("Where and how long", "", &["popup_place", "popup_time"]), ("Sound", "", &["popup_sound", "popup_volume"])]),
+    ("squeegee-widgets", &[("", "", &["widgets"]), ("Layout", "", &["widget_layout", "widget_size", "widget_back"]),
+        ("On the desktop", "", &["clock", "load", "hogs", "calendar", "music", "drives"])]),
+    ("squeegee-files", &[("Files", "For every folder that has no view of its own.", &["grid", "view_zoom"]), ("Task Manager", "", &["cores"])]),
+];
+
+fn groups(id: &str) -> &'static [Group] {
+    PLACES.iter().find(|p| p.0 == id).map_or(&[], |p| p.1)
+}
+
+/// What the settings on a page are called, to find it by.
+fn labels(id: &str) -> String {
+    groups(id).iter().flat_map(|g| g.2).filter_map(|k| ROWS.iter().find(|r| r.key == *k)).map(|r| format!("{} {} ", r.label, r.about)).collect()
+}
+
+/// Whether a setting does anything now. The others are not shown.
+fn matters(key: &str, c: &Config) -> bool {
+    match key {
+        "hover_volume" => c.hover > 0,
+        "glow" => c.hue > 0,
+        "handle" => c.autohide == 1,
+        k if k.starts_with("stay_") => c.autohide == 1,
+        "handle_fill" => c.autohide == 1 && c.handle == 1 && c.handle_hue > 0,
+        "popup_place" | "popup_time" | "popup_sound" => c.popups == 1,
+        "popup_volume" => c.popups == 1 && c.popup_sound == 1,
+        "widgets" => true,
+        k if k.starts_with("handle_") => c.autohide == 1 && c.handle == 1,
+        k if groups("squeegee-widgets").iter().any(|g| g.2.contains(&k)) => c.widgets == 1,
+        _ => true,
+    }
+}
+
+fn card(name: &str, about: &str, control: Item) -> Item {
+    Card(name.into(), about.into(), Box::new(control))
+}
+
+/// A page of Squeegee's own settings.
+fn rows(id: &str, picked: &str) -> Vec<Item> {
     let mut c = Config::load();
-    let mut v: Vec<Item> = keys.iter().filter_map(|k| ROWS.iter().position(|r| r.key == *k)).map(|i| {
-        let (r, act) = (&ROWS[i], Act::Set(Key::Row(i)));
-        let now = *(r.field)(&mut c);
-        if r.names.is_empty() { Slider(r.label.into(), now, (r.min, r.max), act) } else { Choice(r.label.into(), order(r).iter().map(|n| r.names[*n as usize].to_string()).collect(), order(r).iter().position(|n| *n == now).unwrap_or(0), act) }
-    }).collect();
+    let mut v = vec![];
     if id == "squeegee" {
-        let now = update::VERSION;
-        v.insert(0, match update::found() {
-            Found::Asking => Dull(format!("{now}, looking for a new version")),
-            Found::Current => Dull(format!("{now}, up to date")),
-            Found::New(n) => button(&format!("Update to {}", n.version), Key::News),
-            Found::Failed => button(&format!("{now}, could not reach GitHub. Try again"), Key::Check),
+        let name = format!("Squeegee {}", update::VERSION);
+        v.push(match update::found() {
+            Found::Asking => card(&name, "Looking for a new version", text("")),
+            Found::Current => card(&name, "Up to date", text("")),
+            Found::New(n) => card(&name, "There is a new version", button(&format!("Update to {}", n.version), Key::News)),
+            Found::Failed => card(&name, "Could not reach GitHub", button("Try again", Key::Check)),
         });
+        v.push(card("Start with Windows", "", toggle("", crate::setup::starts(), Key::WithWindows)));
     }
-    if id == "squeegee-handle" {
-        v.insert(0, text(if c.autohide == 1 { "The small oval at the bottom of the screen. Hover it, and the dock comes up." } else { "Not in use now: the dock is always there. Behavior > Dock and status changes that." }));
+    if id == "squeegee-handle" && c.autohide == 0 {
+        v.extend([text("The handle brings up a dock that hides. Yours is always there."), Link("Let the dock hide".into(), Act::Go("squeegee-dock"))]);
     }
-    if id == "squeegee-widgets" {
-        v.insert(1, text("Drag a widget to put it anywhere. A right-click on it has more. Blur, shade and colors are the same as for panels."));
-        let sets = crate::widgets::TEMPLATES.iter().enumerate().map(|(i, t)| button(t.0, Key::Template(i)));
-        v.splice(2..2, [head("Templates"), text("Each one sets everything below.")].into_iter().chain(sets).chain([head("Your own")]));
+    for (title, about, keys) in groups(id) {
+        let mut cards = vec![];
+        for i in keys.iter().filter(|k| matters(k, &c)).filter_map(|k| ROWS.iter().position(|r| r.key == *k)).collect::<Vec<_>>() {
+            let (r, act) = (&ROWS[i], Key::Row(i));
+            let now = *(r.field)(&mut c);
+            cards.push(card(r.label, r.about, if r.names.is_empty() {
+                Slider(r.unit.into(), now, (r.min, r.max), Act::Set(act))
+            } else if r.names == SWITCH {
+                toggle("", now == 1, act)
+            } else {
+                choice("", order(r).iter().map(|n| r.names[*n as usize].to_string()).collect(), order(r).iter().position(|n| *n == now).unwrap_or(0), act)
+            }));
+        }
+        if keys.contains(&"widget_layout") && !cards.is_empty() {
+            let sets = crate::widgets::TEMPLATES;
+            let now = sets.iter().position(|t| t.1.iter().all(|(key, v)| ROWS.iter().find(|r| r.key == *key).is_some_and(|r| *(r.field)(&mut c) == *v)));
+            let names = ["Your own"].into_iter().chain(sets.iter().map(|t| t.0)).map(String::from).collect();
+            cards.insert(0, card("Ready-made set", "Sets everything below at once.", choice("", names, now.map_or(0, |i| i + 1), Key::Template)));
+        }
+        for (key, w) in [("hover_volume", When::Hover), ("popup_volume", When::Popup)] {
+            if !keys.contains(&key) || !matters(key, &c) { continue }
+            let about = match (w.told(), w.own()) { ("", true) => "Yours is in use.", ("", false) => "MP3, WAV and others. The first 10 seconds are used.", (t, _) => t };
+            cards.push(card("Your own sound", about, button("Choose", Key::Sound(w))));
+            if w.own() { cards.push(card("The sound of Squeegee", "Takes yours away.", button("Use this one", Key::Usual(w)))) }
+        }
+        if *title == "Files" {
+            let n = crate::files::own_views();
+            cards.push(card("Folders with their own view", "What you change inside a folder stays with that folder.", if n == 0 { text("None") } else { button(&format!("Forget {n}"), Key::Views) }));
+        }
+        if cards.is_empty() { continue }
+        if !title.is_empty() { v.push(head(title)) }
+        if !about.is_empty() { v.push(text(about)) }
+        v.append(&mut cards);
     }
-    if id == "squeegee-panels" {
-        v.insert(0, text("Panels, pop-ups and widgets share this glass."));
-    }
-    if id == "squeegee-behavior" {
-        v.insert(0, Toggle("Start with Windows".into(), crate::setup::starts(), Act::Set(Key::WithWindows)));
-        let n = crate::files::own_views();
-        v.extend([head("Folders with their own view"), text("List or pictures, size and order that you choose inside a folder stay with that folder. All others show as set above."),
-            if n == 0 { Dull("No folder has its own".into()) } else { button(&format!("Forget {n} own view{}", if n == 1 { "" } else { "s" }), Key::Views) }]);
-        v.extend([head("Start over"), text("Puts every setting of Squeegee back, on all six pages."), button("Reset", Key::ResetRows)]);
+    if id == "squeegee" {
+        let ask = Key::Fold("reset".into(), String::new());
+        v.push(head("Start over"));
+        if picked == "reset" { // the button that does it is not where the first one was, for those who click twice
+            v.extend([card("Reset all settings?", "What you chose on these pages is lost.", button("Cancel", ask)), card("", "", button("Yes, reset", Key::ResetRows))]);
+        } else {
+            v.push(card("Reset all settings", "On every page of Squeegee.", button("Reset", ask)));
+        }
     }
     v
 }
@@ -860,8 +944,15 @@ mod tests {
                 assert!(find(to).is_some() || to.contains([':', '.']), "{name}");
             }
         }
-        let rows: usize = ["squeegee", "squeegee-colors", "squeegee-panels", "squeegee-widgets", "squeegee-handle", "squeegee-behavior"].iter().map(|p| rows(p).iter().filter(|i| matches!(i, Slider(..) | Choice(..))).count()).sum();
-        assert_eq!(rows, ROWS.len()); // none forgotten
+        let mut keys: Vec<&str> = PLACES.iter().flat_map(|p| p.1).flat_map(|g| g.2).copied().collect();
+        assert!(PLACES.iter().all(|p| find(p.0).is_some()) && keys.len() == ROWS.len()); // none forgotten, none twice
+        keys.sort();
+        keys.dedup();
+        assert!(keys.len() == ROWS.len() && ROWS.iter().all(|r| keys.contains(&r.key)));
+        let off = Config { autohide: 0, widgets: 0, popups: 0, hover: 0, hue: 0, ..Default::default() };
+        assert_eq!(ROWS.iter().filter(|r| !matters(r.key, &off)).count(), 9 + 4 + 9 + 4 + 1 + 1); // handle, the corner, widgets, pop-ups, volume, strength
+        let on = Config { autohide: 1, hover: 1, hue: 3, popup_sound: 1, ..Default::default() };
+        assert!(ROWS.iter().all(|r| matters(r.key, &on)));
         let text = ROWS.iter().find(|r| r.key == "text").unwrap();
         let mut o = order(text);
         assert_eq!(o[..5].iter().map(|i| text.names[*i as usize]).collect::<Vec<_>>(), ["Automatic: white or dark", "White", "Black", "Gray", "Same as Windows"]);
@@ -875,6 +966,7 @@ mod tests {
         assert_eq!(first("disp"), "display");
         assert_eq!(first("wallpaper"), "personalization-background");
         assert_eq!(first("dark mode"), "colors");
+        assert_eq!((first("milkiness"), first("water drop"), first("alt+tab")), ("squeegee-colors", "squeegee-dock", "squeegee")); // single settings of ours
         assert!(search("zzz").is_empty() && search(" ").is_empty());
         assert_eq!(answers("ms-settings:"), Some(""));
         assert_eq!(answers("ms-settings:sound"), Some("sound"));

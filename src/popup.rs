@@ -5,7 +5,7 @@ use crate::config::Config;
 use crate::glass::{self, Image, Rect};
 use crate::pen::{self, Masks, PAD, Pen, Spot, Theme};
 use crate::win::{self, Surface};
-use crate::{FADE, lens, quick};
+use crate::{FADE, lens, quick, sound};
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering::Relaxed};
 use std::time::{Duration, Instant};
@@ -244,10 +244,10 @@ fn open(what: What) {
     if called() {
         sight(HWND(THEIRS.load(Relaxed) as _), false);
     }
-    let sound = win::loudness();
-    HEARD.set(sound);
+    let heard = win::loudness();
+    HEARD.set(heard);
     let (level, on) = match what {
-        What::Sound => { let Some((l, mute)) = sound else { return }; (l, !mute) }
+        What::Sound => { let Some((l, mute)) = heard else { return }; (l, !mute) }
         What::Light => (LIT.with_borrow(|l| l.map(|l| l.0)).or_else(win::brightness).unwrap_or(0.0), true),
         What::Plane => (0.0, FLYING.load(Relaxed) == 1),
     };
@@ -265,6 +265,7 @@ fn open(what: What) {
         return;
     }
     let (c, m) = (Config::load(), win::monitor_here());
+    if c.popup_sound == 1 { sound::play(sound::When::Popup, c.popup_volume) } // only as it comes up, not for every step of the volume
     let (theme, spot) = (Theme::of(&c), place(m.area, m.scale * c.size as f32 / 100.0, c.popup_place));
     let (glass, shade) = pen::plate(spot, pen::behind(spot), &theme);
     let stay = Duration::from_millis(c.popup_time as u64 * 100);

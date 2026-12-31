@@ -8,7 +8,7 @@ A liquid glass dock for Windows 11, in place of the taskbar. Written in Rust, dr
 
 ## What it does
 
-- **Dock and status pill** that bend and blur what is behind them, on every screen. Hover an app to see its windows live, drag an icon out to open the app where you drop it. They can also stay out of the way until the mouse touches a small glass handle, which grows into the dock, or the bottom edge, so windows get the whole screen.
+- **Dock and status pill** that bend and blur what is behind them, on every screen. Hover an app to see its windows live, drag an icon out to open the app where you drop it. They can also stay out of the way until the mouse touches a small glass handle, which grows into the dock, or the bottom edge, so windows get the whole screen. The time, battery, network or sound can stay in the corner meanwhile, and make way for the mouse.
 - **Widgets** on the desktop: clock, processor, memory, graphics and network, the apps that use the most, calendar, music, disks. Pick a template or drag them where you like.
 - **Glass pop-ups** for volume, brightness and airplane mode.
 - **Start** with search, and panels for network, sound, battery, calendar and tray icons.
@@ -55,7 +55,7 @@ cargo test
 
 Tests marked as ignored open windows or change settings for a moment. `app/make.ps1` makes the icon and the file details again.
 
-Your own hover sound: put a `hover.wav` beside `squeegee.exe`.
+Your own sounds for the dock and for pop-ups: choose any MP3, WAV and the like under *Settings > Squeegee*.
 
 ## License
 
