@@ -925,37 +925,80 @@ fn covers(h: HWND) -> bool {
     shown && !frame && r.left <= a.left && r.top <= a.top && r.right >= a.right && r.bottom >= a.bottom
 }
 
-/// True while a game or video covers our whole screen. None while switching windows, when nobody can tell.
+/// What can be told about a window that is on our screen.
+#[derive(Clone, Copy, Default)]
+struct Seen {
+    desktop: bool,
+    airy: bool, // an overlay, a tooltip, one of our own pills: never what the user is in
+    covers: bool,
+    over: bool, // always on top, or belongs to another window
+    titled: bool,
+    front: bool, // has the focus
+    share: f32, // of the screen
+}
+
+/// Whether the screen is taken by a fullscreen window, as far as this window can tell. None: ask the next one below.
+fn says(w: Seen) -> Option<bool> {
+    match w {
+        Seen { desktop: true, .. } => Some(false),
+        Seen { airy: true, .. } => None,
+        Seen { covers: true, .. } => Some(true),
+        // a dialog, a small player or a forgotten little window leaves the fullscreen one below in charge
+        _ => (!w.over && w.titled && (w.front || w.share > 0.25)).then_some(false),
+    }
+}
+
+/// True while a game or video covers our whole screen. None during Alt+Tab, when nobody can tell.
+/// The focus alone does not say it: that may be on another screen, on a small window above the game, or nowhere.
 pub fn fullscreen() -> Option<bool> {
-    unsafe {
-        let h = GetForegroundWindow();
-        if h.is_invalid() {
-            return None;
-        }
-        if h == GetShellWindow() {
-            return Some(false);
-        }
-        // what is in front on another screen says nothing about ours: there the topmost window counts
-        let our = ours();
-        if monitor_of(h).name != our.name {
-            let top = open_windows().into_iter().find(|h| !IsIconic(*h).as_bool() && monitor_of(*h).name == our.name);
-            return Some(top.is_some_and(covers));
-        }
-        let mut class = [0u16; 32];
-        let n = GetClassNameW(h, &mut class) as usize;
-        let class = String::from_utf16_lossy(&class[..n]);
-        match class.as_str() {
-            "XamlExplorerHostIslandWindow" => None, // Alt+Tab
-            "WorkerW" | "Progman" | "Windows.UI.Core.CoreWindow" => Some(false),
-            _ => {
-                let full = covers(h);
-                if full {
-                    COVER.store(h.0 as isize, Relaxed);
-                }
-                Some(full)
+    struct Look { area: RECT, name: String, front: HWND, found: Option<bool> }
+    fn class_of(h: HWND) -> String {
+        let mut class = [0u16; 64];
+        let n = unsafe { GetClassNameW(h, &mut class) } as usize;
+        String::from_utf16_lossy(&class[..n])
+    }
+    unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
+        unsafe {
+            let look = &mut *(l.0 as *mut Look);
+            let mut cloaked = 0u32;
+            if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() {
+                return true.into();
             }
+            _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut _ as _, 4);
+            let class = class_of(h);
+            let (desktop, covers) = (matches!(class.as_str(), "WorkerW" | "Progman"), covers(h));
+            if cloaked != 0 || !(desktop || covers || monitor_of(h).name == look.name) {
+                return true.into();
+            }
+            let (mut r, a) = (RECT::default(), look.area);
+            _ = GetWindowRect(h, &mut r);
+            let part = (r.right.min(a.right) - r.left.max(a.left)).max(0) as f32 * (r.bottom.min(a.bottom) - r.top.max(a.top)).max(0) as f32;
+            let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
+            look.found = says(Seen {
+                desktop, covers,
+                airy: ex & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT).0 != 0 || class == "Windows.UI.Core.CoreWindow", // Start and search of Windows
+                over: ex & WS_EX_TOPMOST.0 != 0 || GetWindow(h, GW_OWNER).is_ok_and(|o| !o.is_invalid()),
+                titled: GetWindowTextLengthW(h) > 0,
+                front: h == look.front,
+                share: part / ((a.right - a.left) as f32 * (a.bottom - a.top) as f32).max(1.0),
+            });
+            look.found.is_none().into()
         }
     }
+    let (h, our) = (unsafe { GetForegroundWindow() }, ours());
+    if !h.is_invalid() {
+        let class = class_of(h);
+        if class == "XamlExplorerHostIslandWindow" {
+            return None; // Alt+Tab
+        }
+        if !matches!(class.as_str(), "WorkerW" | "Progman" | "Windows.UI.Core.CoreWindow") && covers(h) {
+            COVER.store(h.0 as isize, Relaxed);
+            return Some(true);
+        }
+    }
+    let mut look = Look { area: our.area, name: our.name, front: h, found: None };
+    unsafe { _ = EnumWindows(Some(each), LPARAM(&mut look as *mut _ as isize)) }; // from the top one down
+    Some(look.found.unwrap_or(false))
 }
 
 /// Some programs work out the place of their notifications for the main screen, and Windows then takes it for one with a larger
@@ -1669,6 +1712,16 @@ pub fn press(keys: &[VIRTUAL_KEY]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn small_things_above_a_game_leave_it_fullscreen() {
+        let app = Seen { titled: true, share: 0.9, ..Default::default() };
+        let first = |all: &[Seen]| all.iter().find_map(|w| says(*w)).unwrap_or(false);
+        let game = Seen { covers: true, share: 1.0, ..Default::default() }; // without a title, too
+        assert!(first(&[game]) && first(&[Seen { airy: true, front: true, ..app }, game]) && first(&[Seen { over: true, front: true, ..app }, game]));
+        assert!(first(&[Seen { share: 0.1, ..app }, game]) && !first(&[Seen { share: 0.1, front: true, ..app }, game]));
+        assert!(!first(&[app, game]) && !first(&[Seen { desktop: true, covers: true, ..app }, game]) && !first(&[]));
+    }
 
     #[test]
     fn a_notification_beside_the_screen_is_brought_back() {

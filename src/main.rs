@@ -812,8 +812,16 @@ impl App {
     }
 
     fn follow_fullscreen(&mut self) {
+        let front = unsafe { GetForegroundWindow() };
+        let mut pid = 0;
+        unsafe { GetWindowThreadProcessId(front, Some(&mut pid)) };
+        // with Start open over a game the dock stays, and until the app picked there has come up. After that the focus may be left with us
+        if panel::is_open() || self.menu || (pid == std::process::id() && win::just_launched()) {
+            return;
+        }
+        let held = self.pressed && unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0 || GetAsyncKeyState(VK_RBUTTON.0 as i32) < 0 };
         if let Some(full) = win::fullscreen() {
-            self.hide(full && !self.pressed); // never away from under a click
+            self.hide(full && !held); // never away from under a click
         }
     }
 
