@@ -151,7 +151,7 @@ fn install(with_windows: bool) -> std::result::Result<(), String> {
     if let Err(e) = shortcut() { win::note(&format!("no shortcut: {e}")) } // everything works without it
     let key = format!(r"HKCU\{LISTED}");
     let path = exe.display();
-    for (name, text) in [("DisplayName", NAME.into()), ("DisplayVersion", env!("CARGO_PKG_VERSION").into()), ("Publisher", NAME.into()), ("DisplayIcon", format!("{path}")),
+    for (name, text) in [("DisplayName", NAME.into()), ("DisplayVersion", crate::update::VERSION.into()), ("Publisher", NAME.into()), ("DisplayIcon", format!("{path}")),
         ("InstallLocation", format!("{}", home().display())), ("UninstallString", format!("\"{path}\" --uninstall"))] {
         reg::set_words(&key, name, &text);
     }
@@ -441,7 +441,7 @@ mod tests {
     /// The version in the file's properties is written by hand, in app/squeegee.rc.
     #[test]
     fn the_file_says_the_same_version() {
-        let wide: Vec<u8> = env!("CARGO_PKG_VERSION").encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let wide: Vec<u8> = crate::update::VERSION.encode_utf16().flat_map(u16::to_le_bytes).collect();
         assert!(include_bytes!("../app/squeegee.res").windows(wide.len()).any(|w| w == wide), "change app/squeegee.rc and run app/make.ps1");
     }
 

@@ -11,7 +11,8 @@ use windows::Win32::System::Com::*;
 use windows::core::{HSTRING, w};
 
 /// A build for trying things out can say that it is an older one.
-pub const VERSION: &str = match option_env!("SQUEEGEE_VERSION") { Some(v) => v, None => env!("CARGO_PKG_VERSION") };
+// Cargo knows only three numbers; a hotfix adds its fourth here, and the next version takes it away again
+pub const VERSION: &str = match option_env!("SQUEEGEE_VERSION") { Some(v) => v, None => concat!(env!("CARGO_PKG_VERSION"), ".1") };
 const LIST: &str = "https://api.github.com/repos/DobilasJaunius/Squeegee/releases?per_page=30";
 const FILES: &str = "https://github.com/DobilasJaunius/Squeegee/releases/download/";
 const FILE: &str = "squeegee.exe";
@@ -259,6 +260,8 @@ mod tests {
         assert_eq!((n.version.as_str(), n.size, n.url.ends_with("v0.10.0/squeegee.exe"), n.hash == "ab".repeat(32)), ("0.10.0", 5, true, true)); // 10 is more than 9
         assert_eq!(n.notes, ["Version 0.10.0", "Ten", "", "Version 0.9.2", "New", "", "\u{2022} One x", "\u{2022} Two"]);
         assert_eq!(read(&format!("[{c}]"), "0.9.0"), Ok(None));
+        let hotfix = format!("[{}]", release("v0.9.4.1", "Fix", "", FILES));
+        assert!(read(&hotfix, "0.9.4").unwrap().is_some() && read(&hotfix, "0.9.4.1") == Ok(None) && read(&hotfix, "0.9.5") == Ok(None));
         assert_eq!(read(&format!("[{}]", release("v1.0.0", "", "", FILES).replace("\"draft\":false", "\"draft\":true")), "0.9.0"), Ok(None));
         assert!(read(&format!("[{}]", release("v1.0.0", "", "", "https://example.com/")), "0.9.0").is_err()); // from somewhere else
         assert!(read(&format!("[{}]", release("v1.0.0", "", "", FILES).replace("sha256:", "")), "0.9.0").is_err()); // cannot be checked
