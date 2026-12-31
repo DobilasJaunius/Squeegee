@@ -8,7 +8,7 @@ A liquid glass dock for Windows 11, in place of the taskbar. Written in Rust, dr
 
 ## What it does
 
-- **Dock and status pill** that bend and blur what is behind them, on every screen. Hover an app to see its windows live, drag an icon out to open the app where you drop it. They can also stay out of the way until the mouse touches a small glass handle, which grows into the dock, or the bottom edge, so windows get the whole screen. The time, battery, network or sound can stay in the corner meanwhile, and make way for the mouse.
+- **Dock and status pill** that bend and blur what is behind them, on every screen. Hover an app to see its windows live, drag an icon out to open the app where you drop it. Drop a file on an app to open it there, or hold it over the app to bring that to the front. They can also stay out of the way until the mouse touches a small glass handle, which grows into the dock, or the bottom edge, so windows get the whole screen. The time, battery, network or sound can stay in the corner meanwhile, and make way for the mouse.
 - **Widgets** on the desktop: clock, processor, memory, graphics and network, the apps that use the most, calendar, music, disks. Pick a template or drag them where you like.
 - **Glass pop-ups** for volume, brightness and airplane mode.
 - **Start** with search, and panels for network, sound, battery, calendar and tray icons.

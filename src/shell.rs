@@ -4,6 +4,7 @@ use crate::undo::{self, Job};
 use crate::win;
 use std::cell::{Cell, RefCell};
 use std::sync::OnceLock;
+use std::time::Instant;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::DataExchange::*;
@@ -445,6 +446,66 @@ pub fn accept(h: HWND) {
     }
 }
 
+/// Files over the bar: it comes up, waiting on an app brings that to the front, and dropping them on it opens them there.
+#[implement(IDropTarget, Agile = false)]
+struct Bar { h: HWND, files: RefCell<Vec<String>>, on: Cell<Option<(usize, Instant)>>, picture: Option<IDropTargetHelper> }
+
+// like Catch
+unsafe impl Send for Bar {}
+unsafe impl Sync for Bar {}
+
+impl Bar {
+    fn over(&self, p: &POINTL, effect: *mut DROPEFFECT) -> Option<String> {
+        let app = crate::held(self.h, Some(p.x));
+        let exe = app.as_ref().and_then(|a| a.1.clone()).filter(|_| !self.files.borrow().is_empty());
+        let may = unsafe { *effect };
+        let kind = [DROPEFFECT_COPY, DROPEFFECT_LINK].into_iter().find(|k| may.contains(*k)).filter(|_| exe.is_some());
+        unsafe { *effect = kind.unwrap_or(DROPEFFECT_NONE) };
+        match (self.on.get(), app) {
+            (Some((i, since)), Some((now, _, window))) if i == now => if since.elapsed().as_millis() > 700 && let Some(w) = window {
+                self.on.set(Some((i, Instant::now() + std::time::Duration::from_secs(3600)))); // once is enough
+                crate::win::focus(w);
+            },
+            (_, now) => self.on.set(now.map(|a| (a.0, Instant::now()))),
+        }
+        exe.filter(|_| kind.is_some())
+    }
+}
+
+impl IDropTarget_Impl for Bar_Impl {
+    fn DragEnter(&self, data: Ref<IDataObject>, _: MODIFIERKEYS_FLAGS, p: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
+        *self.files.borrow_mut() = data.as_ref().and_then(paths_in).unwrap_or_default();
+        self.on.set(None);
+        self.over(p, effect);
+        if let (Some(i), Some(d)) = (&self.picture, data.as_ref()) { unsafe { _ = i.DragEnter(self.h, d, &POINT { x: p.x, y: p.y }, *effect) } }
+        Ok(())
+    }
+    fn DragOver(&self, _: MODIFIERKEYS_FLAGS, p: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
+        self.over(p, effect);
+        if let Some(i) = &self.picture { unsafe { _ = i.DragOver(&POINT { x: p.x, y: p.y }, *effect) } }
+        Ok(())
+    }
+    fn DragLeave(&self) -> Result<()> {
+        if let Some(i) = &self.picture { unsafe { _ = i.DragLeave() } }
+        crate::held(self.h, None);
+        Ok(())
+    }
+    fn Drop(&self, data: Ref<IDataObject>, _: MODIFIERKEYS_FLAGS, p: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
+        let exe = self.over(p, effect);
+        if let (Some(i), Some(d)) = (&self.picture, data.as_ref()) { unsafe { _ = i.Drop(d, &POINT { x: p.x, y: p.y }, *effect) } }
+        crate::held(self.h, None);
+        if let Some(exe) = exe { crate::win::open_with(exe, self.files.take()) }
+        Ok(())
+    }
+}
+
+pub fn accept_on_bar(h: HWND) {
+    unsafe {
+        let t: IDropTarget = Bar { h, files: RefCell::new(vec![]), on: Cell::new(None), picture: CoCreateInstance(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER).ok() }.into();
+        if let Err(e) = RegisterDragDrop(h, &t) { crate::win::note(&format!("files cannot be dropped on the bar: {e}")) }
+    }
+}
+
 // ---- begin and end
 
 /// Copying goes on in threads of the shell. Each holds on to this, so we know when the last one is done.
@@ -507,6 +568,7 @@ mod tests {
         undo::wait();
         for _ in 0..2 { run(HWND::default(), Do::Folder(p("").trim_end_matches('\\').into())); undo::wait() }
         assert!(d.join("two.txt").exists() && !d.join("one.txt").exists() && d.join("New folder").is_dir() && d.join("New folder (2)").is_dir());
+        assert!(crate::opens_files("C:\\Program Files\\GIMP 3\\bin\\gimp.exe") && !crate::opens_files("C:\\Windows\\explorer.exe") && !crate::opens_files(""));
         assert!(of_items::<IContextMenu>(&[p("two.txt"), p("New folder")], &BHID_SFUIObject).is_ok() && of_folder::<IDropTarget>(HWND::default(), &p("New folder")).is_ok());
         assert_eq!(holders(), 1);
         // pinned: a file too, in the order one likes, and what is gone now keeps its place

@@ -819,7 +819,7 @@ fn order(r: &crate::config::Row) -> Vec<i32> {
 type Group = (&'static str, &'static str, &'static [&'static str]);
 const PLACES: [(&str, &[Group]); 8] = [
     ("squeegee", &[("Use Squeegee for", "What is off is left to Windows.", &["winkey", "folders", "tasks", "menus", "tabs"])]),
-    ("squeegee-dock", &[("Size", "", &["size", "zoom"]), ("Hiding", "", &["autohide"]), ("Always on the right", "What stays in the corner while the dock is hidden. It makes way when the mouse comes to it.", &["stay_clock", "stay_battery", "stay_network", "stay_sound"]), ("App icons", "", &["previews", "droplet", "hover", "hover_volume"])]),
+    ("squeegee-dock", &[("Size", "", &["size", "zoom"]), ("Hiding", "", &["autohide"]), ("Always on the right", "What stays in the corner while the dock is hidden. It makes way when the mouse comes to it.", &["stay", "stay_clock", "stay_battery", "stay_network", "stay_sound"]), ("App icons", "", &["previews", "droplet", "hover", "hover_volume"])]),
     ("squeegee-handle", &[("", "", &["handle"]), ("Size and place", "", &["handle_width", "handle_height", "handle_gap"]),
         ("Look", "", &["handle_hue", "handle_fill", "handle_clear", "handle_blur", "handle_bend"])]),
     ("squeegee-glass", &[("Blur", "More of it hides more of what is behind the glass.", &["frost", "panel_blur", "window_blur"]),
@@ -847,7 +847,8 @@ fn matters(key: &str, c: &Config) -> bool {
         "hover_volume" => c.hover > 0,
         "glow" => c.hue > 0,
         "handle" => c.autohide == 1,
-        k if k.starts_with("stay_") => c.autohide == 1,
+        "stay" => c.autohide == 1,
+        k if k.starts_with("stay_") => c.autohide == 1 && c.stay == 1,
         "handle_fill" => c.autohide == 1 && c.handle == 1 && c.handle_hue > 0,
         "popup_place" | "popup_time" | "popup_sound" => c.popups == 1,
         "popup_volume" => c.popups == 1 && c.popup_sound == 1,
@@ -950,7 +951,7 @@ mod tests {
         keys.dedup();
         assert!(keys.len() == ROWS.len() && ROWS.iter().all(|r| keys.contains(&r.key)));
         let off = Config { autohide: 0, widgets: 0, popups: 0, hover: 0, hue: 0, ..Default::default() };
-        assert_eq!(ROWS.iter().filter(|r| !matters(r.key, &off)).count(), 9 + 4 + 9 + 4 + 1 + 1); // handle, the corner, widgets, pop-ups, volume, strength
+        assert_eq!(ROWS.iter().filter(|r| !matters(r.key, &off)).count(), 9 + 5 + 9 + 4 + 1 + 1); // handle, the corner, widgets, pop-ups, volume, strength
         let on = Config { autohide: 1, hover: 1, hue: 3, popup_sound: 1, ..Default::default() };
         assert!(ROWS.iter().all(|r| matters(r.key, &on)));
         let text = ROWS.iter().find(|r| r.key == "text").unwrap();

@@ -49,7 +49,6 @@ use std::time::{Instant, SystemTime};
 use win::{AppId, Status, Surface};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::DwmFlush;
-use windows::Win32::System::Com::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
@@ -768,7 +767,7 @@ impl App {
         let (_, parts, w) = self.status_content(false);
         self.parts = parts;
         let (_, stay, rest_w) = self.status_content(true);
-        self.rest_w = if self.auto() && !stay.is_empty() { rest_w.ceil() } else { 0.0 };
+        self.rest_w = if self.auto() && self.config.stay == 1 && !stay.is_empty() { rest_w.ceil() } else { 0.0 };
         self.rest_dx = self.rest_shift(&stay).map_or(0, |d| (w.ceil() - self.rest_w + d).round() as i32);
         w.ceil() as i32
     }
@@ -1298,6 +1297,35 @@ fn run(action: Do) {
     }
 }
 
+/// Whether something stays in the corner while the bar is away.
+fn corner(c: &Config) -> bool {
+    c.stay == 1 && c.stay_clock + c.stay_battery + c.stay_network + c.stay_sound > 0
+}
+
+/// A file from some window is held over `h`, one of ours, or with None no longer. Windows sends no mouse messages meanwhile.
+/// Returns the place of the app below it, its program if that opens files, and its window.
+pub fn held(h: HWND, at: Option<i32>) -> Option<(usize, Option<String>, Option<HWND>)> {
+    APP.with(|a| {
+        let mut a = a.try_borrow_mut().ok()?;
+        let a = a.as_mut()?;
+        if h == a.edge && at.is_some() { a.rise() }
+        let hot = at.filter(|_| h == a.dock).and_then(|x| a.item_at(x - a.dock_pos.0)).filter(|i| *i > 0);
+        if hot != a.hot {
+            a.hot = hot;
+            a.animate();
+        }
+        let it = &a.items[hot?];
+        let exe = Some(it.app.exe.clone()).filter(|e| opens_files(e));
+        Some((hot?, exe, it.windows.first().copied()))
+    })
+}
+
+/// Explorer and we ourselves have nothing to open them with, and Store apps cannot be started like this.
+fn opens_files(exe: &str) -> bool {
+    let e = exe.to_ascii_lowercase();
+    e.ends_with(".exe") && !["\\explorer.exe", "\\applicationframehost.exe", "\\squeegee.exe"].iter().any(|n| e.ends_with(n)) && !e.contains("\\windowsapps\\")
+}
+
 /// The menu of an app in the dock, or with 0 the one of everything else down there.
 fn menu(i: usize) {
     let Some((dock, windows, target, app, pinned, count)) = APP.with_borrow(|a| {
@@ -1351,6 +1379,7 @@ fn menu(i: usize) {
         let c = config::Config::load();
         if c.autohide == 1 {
             if c.handle == 1 { add(15, "Hide handle", '\u{ED1A}') } else { add(15, "Show handle", '\u{E890}') }
+            if corner(&c) { add(16, "Hide corner bar", '\u{ED1A}') } else { add(16, "Show corner bar", '\u{E890}') }
         }
         add(11, "Task Manager", '\u{E9D9}');
         add(4, "Squeegee settings", '\u{E771}');
@@ -1384,6 +1413,10 @@ fn menu(i: usize) {
             13 => win::toggle_desktop(),
             14 => win::launch("ms-settings:"),
             15 => widgets::change(|c| c.handle = 1 - c.handle),
+            16 => widgets::change(|c| {
+                c.stay = !corner(c) as i32;
+                if c.stay == 1 && !corner(c) { c.stay_clock = 1 } // nothing was chosen for it
+            }),
             n if n >= OPEN => if let Some(h) = windows.get(n - OPEN) { win::focus(*h) },
             _ => {}
         }
@@ -1489,7 +1522,7 @@ fn window(class: PCWSTR) -> HWND {
 fn bar(preview: bool) {
     win::refuse_overlays();
     unsafe {
-        _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        _ = windows::Win32::System::Ole::OleInitialize(None); // for what is dropped on us
         let (dock, status) = (window(if win::SIDE.get().is_some() { SIDE_DOCK } else { DOCK }), window(STATUS));
         let edge = window(EDGE);
         let mut app = App {
@@ -1507,6 +1540,7 @@ fn bar(preview: bool) {
             a.sight();
             a.rise();
         }));
+        [dock, status, edge].into_iter().for_each(shell::accept_on_bar);
         win::watch_network();
         apps::refresh(); // so the first opening is quick too
         if !preview {

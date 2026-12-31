@@ -1411,6 +1411,16 @@ pub fn launch(target: &str) {
     }
 }
 
+/// Opens files with a program, as dropping them on its icon does in Explorer.
+pub fn open_with(exe: String, files: Vec<String>) {
+    bring_forward(exe.clone());
+    let list: Vec<String> = files.into_iter().map(|f| if f.ends_with('\\') { f } else { format!("\"{f}\"") }).collect();
+    std::thread::spawn(move || unsafe { // or the window they came from waits as well
+        _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        ShellExecuteW(None, None, &HSTRING::from(exe), &HSTRING::from(list.join(" ")), None, SW_SHOWNORMAL);
+    });
+}
+
 pub fn launch_as_admin(target: &str) {
     unsafe { ShellExecuteW(None, w!("runas"), &HSTRING::from(target), None, None, SW_SHOWNORMAL) };
 }

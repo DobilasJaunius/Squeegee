@@ -41,7 +41,8 @@ pub struct Config {
     pub hover_volume: i32,
     pub droplet: i32, // 1 = a clicked app drops into the middle of the screen like water
     pub menus: i32, // 1 = classic right-click menus are glass
-    pub stay_clock: i32, // 1 = stays in the corner while the bar is away
+    pub stay: i32, // 1 = what is chosen below stays in the corner while the bar is away
+    pub stay_clock: i32,
     pub stay_battery: i32,
     pub stay_network: i32,
     pub stay_sound: i32,
@@ -92,7 +93,7 @@ const COLOURS: [&str; 16] = ["Automatic: white or dark", "Same as Windows", "Fro
 const TINTS: [&str; 15] = ["None", "From the wallpaper", "Blue", "Purple", "Pink", "Coral", "Amber", "Green", "Teal", "White", "Black", "Gray", "Red", "Orange", "Yellow"];
 
 /// Every setting. The file and the settings window are both made from this list.
-pub const ROWS: [Row; 57] = [
+pub const ROWS: [Row; 58] = [
     Row { key: "live", label: "See through the dock", about: "Shows the windows behind it. Off shows the wallpaper, which takes a little less power.", min: 0, max: 1, unit: "", names: &SWITCH, field: |c| &mut c.live },
     Row { key: "frost", label: "Dock and status", about: "", min: 0, max: 120, unit: "", names: &[], field: |c| &mut c.frost },
     Row { key: "bend", label: "Edge bending", about: "How much the edges bend what is behind them, like a lens.", min: 0, max: 60, unit: "", names: &[], field: |c| &mut c.bend },
@@ -109,6 +110,7 @@ pub const ROWS: [Row; 57] = [
     Row { key: "window_blur", label: "Windows of Squeegee", about: "Settings, Files, Task Manager and window previews.", min: 0, max: 120, unit: "", names: &[], field: |c| &mut c.window_blur },
     Row { key: "window_shade", label: "Windows of Squeegee", about: "Settings, Files, Task Manager and window previews.", min: 0, max: 100, unit: "%", names: &[], field: |c| &mut c.window_shade },
     Row { key: "autohide", label: "Hide until needed", about: "Windows get the whole screen. The dock comes up when the mouse touches the bottom edge.", min: 0, max: 1, unit: "", names: &SWITCH, field: |c| &mut c.autohide },
+    Row { key: "stay", label: "Show the corner bar", about: "Also in the right-click menu of the dock.", min: 0, max: 1, unit: "", names: &SWITCH, field: |c| &mut c.stay },
     Row { key: "stay_clock", label: "Time and date", about: "", min: 0, max: 1, unit: "", names: &SWITCH, field: |c| &mut c.stay_clock },
     Row { key: "stay_battery", label: "Battery", about: "", min: 0, max: 1, unit: "", names: &SWITCH, field: |c| &mut c.stay_battery },
     Row { key: "stay_network", label: "Network", about: "", min: 0, max: 1, unit: "", names: &SWITCH, field: |c| &mut c.stay_network },
@@ -154,7 +156,7 @@ pub const ROWS: [Row; 57] = [
 
 impl Default for Config {
     fn default() -> Self {
-        Config { live: 1, frost: 15, bend: 30, tint: 5, hue: 0, glow: 45, size: 100, zoom: 50, panel_live: 1, panel_frost: 15, panel_shade: 10, window_blur: 20, window_shade: 10, text: 0, accent: 0, winkey: 1, droplet: 1, menus: 1, tasks: 1, folders: 1, previews: 1, cores: 1, grid: 0, view_zoom: 100, tabs: 1, hover: 0, hover_volume: 70, stay_clock: 1, stay_battery: 1, stay_network: 0, stay_sound: 0, autohide: 0, handle: 1, handle_width: 150, handle_height: 6, handle_gap: 5, handle_clear: 0, handle_hue: 9, handle_fill: 25, handle_blur: 10, handle_bend: 30, icon_shadow: 0,
+        Config { live: 1, frost: 15, bend: 30, tint: 5, hue: 0, glow: 45, size: 100, zoom: 50, panel_live: 1, panel_frost: 15, panel_shade: 10, window_blur: 20, window_shade: 10, text: 0, accent: 0, winkey: 1, droplet: 1, menus: 1, tasks: 1, folders: 1, previews: 1, cores: 1, grid: 0, view_zoom: 100, tabs: 1, hover: 0, hover_volume: 70, stay: 1, stay_clock: 1, stay_battery: 1, stay_network: 0, stay_sound: 0, autohide: 0, handle: 1, handle_width: 150, handle_height: 6, handle_gap: 5, handle_clear: 0, handle_hue: 9, handle_fill: 25, handle_blur: 10, handle_bend: 30, icon_shadow: 0,
             popups: 1, popup_place: 0, popup_time: 18, popup_sound: 0, popup_volume: 50, widgets: 1, widget_layout: 0, widget_back: 1, widget_size: 100, clock: 1, load: 1, hogs: 1, calendar: 1, music: 1, drives: 0 }
     }
 }
@@ -229,7 +231,7 @@ mod tests {
 
     #[test]
     fn survives_saving_and_bad_files() {
-        let c = Config { live: 1, frost: 50, bend: 3, tint: 40, hue: 3, glow: 9, size: 120, zoom: 0, panel_live: 0, panel_frost: 7, panel_shade: 80, window_blur: 3, window_shade: 99, text: 2, accent: 4, winkey: 0, droplet: 0, menus: 0, tasks: 0, folders: 0, previews: 0, cores: 1, grid: 1, view_zoom: 60, tabs: 1, hover: 2, hover_volume: 15, stay_clock: 0, stay_battery: 0, stay_network: 1, stay_sound: 1, autohide: 1, handle: 0, handle_width: 300, handle_height: 9, handle_gap: 0, handle_clear: 40, handle_hue: 2, handle_fill: 100, handle_blur: 0, handle_bend: 60, icon_shadow: 1,
+        let c = Config { live: 1, frost: 50, bend: 3, tint: 40, hue: 3, glow: 9, size: 120, zoom: 0, panel_live: 0, panel_frost: 7, panel_shade: 80, window_blur: 3, window_shade: 99, text: 2, accent: 4, winkey: 0, droplet: 0, menus: 0, tasks: 0, folders: 0, previews: 0, cores: 1, grid: 1, view_zoom: 60, tabs: 1, hover: 2, hover_volume: 15, stay: 0, stay_clock: 0, stay_battery: 0, stay_network: 1, stay_sound: 1, autohide: 1, handle: 0, handle_width: 300, handle_height: 9, handle_gap: 0, handle_clear: 40, handle_hue: 2, handle_fill: 100, handle_blur: 0, handle_bend: 60, icon_shadow: 1,
             popups: 0, popup_place: 3, popup_time: 40, popup_sound: 1, popup_volume: 5, widgets: 0, widget_layout: 2, widget_back: 0, widget_size: 70, clock: 3, load: 0, hogs: 2, calendar: 0, music: 0, drives: 1 };
         assert_eq!(Config::parse(&c.text()), c);
         assert_eq!(Config::parse("nonsense\nlive=\n=3\nfoo = 2"), Config::default());
