@@ -12,7 +12,7 @@ use windows::core::{HSTRING, w};
 
 /// A build for trying things out can say that it is an older one.
 // Cargo knows only three numbers; a hotfix adds its fourth here, and the next version takes it away again
-pub const VERSION: &str = match option_env!("SQUEEGEE_VERSION") { Some(v) => v, None => concat!(env!("CARGO_PKG_VERSION"), ".1") };
+pub const VERSION: &str = match option_env!("SQUEEGEE_VERSION") { Some(v) => v, None => concat!(env!("CARGO_PKG_VERSION"), ".2") };
 const LIST: &str = "https://api.github.com/repos/DobilasJaunius/Squeegee/releases?per_page=30";
 const FILES: &str = "https://github.com/DobilasJaunius/Squeegee/releases/download/";
 const FILE: &str = "squeegee.exe";
